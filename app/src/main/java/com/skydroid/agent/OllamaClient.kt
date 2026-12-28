@@ -22,11 +22,13 @@ data class AgentAction(
     val note: String = ""
 )
 
-data class VpsCheckResult(
+data class AutoConfigResult(
     val ok: Boolean,
-    val modelReady: Boolean,
+    val vpsUrl: String,
+    val model: String,
     val latencyMs: Long,
-    val message: String
+    val message: String,
+    val pulled: Boolean = false
 )
 
 class OllamaClient {
@@ -34,6 +36,12 @@ class OllamaClient {
     private val http = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val pullHttp = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.MINUTES)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
@@ -75,48 +83,119 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
         """.trimIndent()
     )
 
-    fun checkVps(vpsUrl: String, model: String): VpsCheckResult {
-        val base = vpsUrl.trim().trimEnd('/')
+    private fun pickBestModel(models: List<String>, preferred: String): String? {
+        if (models.isEmpty()) return null
+        models.firstOrNull { it.equals(preferred, ignoreCase = true) }?.let { return it }
+        models.firstOrNull { it.contains("qwen3-vl", true) && it.contains("instruct", true) }?.let { return it }
+        models.firstOrNull { it.contains("qwen3-vl", true) }?.let { return it }
+        models.firstOrNull {
+            val l = it.lowercase()
+            l.contains("-vl") || l.contains("smolvlm") || l.contains("moondream")
+        }?.let { return it }
+        return models.first()
+    }
+
+    /**
+     * One-tap AI auto-configuration:
+     * 1) Normalizes host/port
+     * 2) Probes /api/tags & measures latency
+     * 3) Auto-selects best installed vision model (or pulls qwen3-vl:2b-instruct-q4_K_M if missing)
+     * 4) Pre-warms model in RAM with num_thread & num_ctx=1024
+     */
+    fun autoConfigure(
+        rawUrl: String,
+        preferredModel: String = Prefs.DEFAULT_MODEL,
+        numThreads: Int = Prefs.DEFAULT_THREADS,
+        autoPullIfMissing: Boolean = true,
+        onProgress: (String) -> Unit = {}
+    ): AutoConfigResult {
+        val base = Prefs.normalizeUrl(rawUrl)
+        if (base.isEmpty()) {
+            return AutoConfigResult(false, "", preferredModel, 0, "Enter your VPS IP or Tailscale address")
+        }
+
         val t0 = System.currentTimeMillis()
-        return try {
+        onProgress("Connecting to $base…")
+        val installed = mutableListOf<String>()
+        val pingMs: Long
+        try {
             val req = Request.Builder().url("$base/api/tags").get().build()
             http.newCall(req).execute().use { resp ->
-                val dt = System.currentTimeMillis() - t0
+                pingMs = System.currentTimeMillis() - t0
                 if (!resp.isSuccessful) {
-                    return VpsCheckResult(false, false, dt, "HTTP ${resp.code} from VPS")
+                    return AutoConfigResult(false, base, preferredModel, pingMs, "VPS returned HTTP ${resp.code}")
                 }
-                val body = resp.body?.string().orEmpty()
-                val arr = JSONObject(body).optJSONArray("models") ?: JSONArray()
-                val baseModel = model.substringBefore(":")
-                var found = false
+                val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("models") ?: JSONArray()
                 for (i in 0 until arr.length()) {
-                    val name = arr.optJSONObject(i)?.optString("name").orEmpty()
-                    if (name == model || name.startsWith(baseModel)) {
-                        found = true
-                        break
-                    }
-                }
-                if (found) {
-                    VpsCheckResult(true, true, dt, "Connected · $model ready (${dt} ms)")
-                } else {
-                    VpsCheckResult(true, false, dt, "VPS online (${dt} ms), but run: ollama pull $model")
+                    arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { installed.add(it) }
                 }
             }
         } catch (e: Exception) {
-            val dt = System.currentTimeMillis() - t0
-            VpsCheckResult(false, false, dt, "Cannot reach VPS: ${e.message}")
+            return AutoConfigResult(false, base, preferredModel, System.currentTimeMillis() - t0, "Unreachable: ${e.message}")
         }
+
+        var chosen = pickBestModel(installed, preferredModel)
+        var didPull = false
+        if (chosen == null) {
+            if (!autoPullIfMissing) {
+                return AutoConfigResult(false, base, preferredModel, pingMs, "No model found on VPS")
+            }
+            onProgress("Pulling $preferredModel on VPS…")
+            try {
+                val pullBody = JSONObject().put("name", preferredModel).put("stream", false)
+                val pullReq = Request.Builder()
+                    .url("$base/api/pull")
+                    .post(pullBody.toString().toRequestBody(jsonMedia))
+                    .build()
+                pullHttp.newCall(pullReq).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        return AutoConfigResult(false, base, preferredModel, pingMs, "Pull failed: HTTP ${resp.code}")
+                    }
+                }
+                chosen = preferredModel
+                didPull = true
+            } catch (e: Exception) {
+                return AutoConfigResult(false, base, preferredModel, pingMs, "Pull error: ${e.message}")
+            }
+        }
+
+        // Pre-warm into RAM with optimal container CPU thread count
+        onProgress("Warming $chosen (${numThreads}t)…")
+        val warmOk = runCatching {
+            val warmBody = JSONObject().apply {
+                put("model", chosen)
+                put("keep_alive", -1)
+                put("options", JSONObject().apply {
+                    put("num_thread", numThreads)
+                    put("num_ctx", 1024)
+                })
+            }
+            val warmReq = Request.Builder()
+                .url("$base/api/generate")
+                .post(warmBody.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(warmReq).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+
+        val statusMsg = buildString {
+            append(if (didPull) "Pulled & ready" else "Auto-ready")
+            append(" · ").append(chosen)
+            append(" · ").append(pingMs).append(" ms")
+            if (!warmOk) append(" (cold)")
+        }
+        return AutoConfigResult(true, base, chosen, pingMs, statusMsg, didPull)
     }
 
     fun nextAction(
         vpsUrl: String,
         model: String,
+        numThreads: Int,
         goal: String,
         jpegBytes: ByteArray,
         history: List<String>,
         extraNote: String = ""
     ): Pair<AgentAction, Long> {
-        val base = vpsUrl.trim().trimEnd('/')
+        val base = Prefs.normalizeUrl(vpsUrl)
         val imgB64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
 
         val userPrompt = buildString {
@@ -136,7 +215,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             put("keep_alive", -1)
             put("format", actionSchema)
             put("options", JSONObject().apply {
-                put("num_thread", 2)
+                put("num_thread", numThreads.coerceIn(1, 32))
                 put("temperature", 0)
                 put("num_predict", 40)
                 put("num_ctx", 1024)
@@ -160,7 +239,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
         http.newCall(req).execute().use { resp ->
             val dt = System.currentTimeMillis() - t0
             if (!resp.isSuccessful) {
-                throw RuntimeException("Ollama HTTP ${resp.code}: ${resp.body?.string()?.take(180)}")
+                throw RuntimeException("Ollama HTTP ${resp.code}: ${resp.body?.string()?.take(160)}")
             }
             val raw = JSONObject(resp.body?.string().orEmpty())
                 .optJSONObject("message")

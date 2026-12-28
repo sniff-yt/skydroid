@@ -119,6 +119,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
+    fun isOverlayShowing(): Boolean = barView != null && cursorView != null
+
     fun showOverlay() {
         if (cursorView != null && barView != null) return
         refreshScreenSize()
@@ -138,14 +140,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         wm.addView(cView, cParams)
         cursorView = cView
 
-        // 2) Compact draggable floating command bar
+        // 2) Minimal Material 3 Expressive draggable pill bar
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(14), dp(10), dp(14), dp(12))
             background = GradientDrawable().apply {
-                setColor(Color.argb(238, 12, 19, 34))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                setColor(Color.argb(242, 20, 27, 38))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#2D3A52"))
             }
         }
 
@@ -154,50 +156,51 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "⠿ SkyDroid · Direct"
-            setTextColor(Color.parseColor("#38BDF8"))
+            text = "⠿  SkyDroid"
+            setTextColor(Color.parseColor("#6AD8FF"))
             textSize = 12f
-            isAllCaps = false
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val status = TextView(this).apply {
+            text = "Ready"
+            setTextColor(Color.parseColor("#98A7C2"))
+            textSize = 11f
+            setPadding(0, 0, dp(10), 0)
+        }
+        statusTv = status
+
         val closeBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(Color.parseColor("#93A6C6"))
+            setTextColor(Color.parseColor("#98A7C2"))
             textSize = 14f
-            setPadding(dp(8), dp(2), dp(4), dp(2))
+            setPadding(dp(6), dp(2), dp(2), dp(2))
             setOnClickListener {
                 stopAgent("Closed")
                 hideOverlay()
             }
         }
         topRow.addView(title)
+        topRow.addView(status)
         topRow.addView(closeBtn)
-
-        val status = TextView(this).apply {
-            text = "Ready · 0-Think VPS mode"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11f
-            setPadding(0, dp(2), 0, dp(6))
-        }
-        statusTv = status
 
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
         }
         val et = EditText(this).apply {
             hint = "Tell AI what to do…"
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.WHITE)
-            textSize = 13f
+            setHintTextColor(Color.parseColor("#6E7D96"))
+            setTextColor(Color.parseColor("#EEF3FC"))
+            textSize = 14f
             isSingleLine = true
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(14), dp(9), dp(14), dp(9))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#18243A"))
-                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#1C2535"))
+                cornerRadius = dp(999).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(6)
+                marginEnd = dp(8)
             }
         }
         goalEt = et
@@ -205,15 +208,15 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val btn = Button(this).apply {
             text = "Run"
             isAllCaps = false
-            textSize = 12f
-            setTextColor(Color.parseColor("#04131C"))
+            textSize = 13f
+            setTextColor(Color.parseColor("#002736"))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#38BDF8"))
-                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#6AD8FF"))
+                cornerRadius = dp(999).toFloat()
             }
-            minWidth = dp(58)
-            minimumHeight = dp(34)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            minWidth = dp(66)
+            minimumHeight = dp(38)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
             setOnClickListener {
                 if (agentJob?.isActive == true) {
                     stopAgent("Stopped")
@@ -222,7 +225,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     if (goal.isNotEmpty()) {
                         startAgent(goal)
                     } else {
-                        status.text = "Type a command first"
+                        status.text = "Type a command"
                     }
                 }
             }
@@ -232,7 +235,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         inputRow.addView(et)
         inputRow.addView(btn)
         container.addView(topRow)
-        container.addView(status)
         container.addView(inputRow)
 
         val dm: DisplayMetrics = resources.displayMetrics
@@ -288,7 +290,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             if (running != null) {
                 actionBtn?.text = if (running) "Stop" else "Run"
                 (actionBtn?.background as? GradientDrawable)?.setColor(
-                    Color.parseColor(if (running) "#F87171" else "#38BDF8")
+                    Color.parseColor(if (running) "#FF8A80" else "#6AD8FF")
                 )
             }
         }
@@ -306,11 +308,12 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         agentJob?.cancel()
         val vpsUrl = Prefs.getVpsUrl(this)
         val model = Prefs.getModel(this)
+        val threads = Prefs.getThreads(this)
         val speed = Prefs.getSpeed(this)
         val maxSteps = Prefs.getMaxSteps(this)
         val settleMs = Prefs.settleDelayMs(speed)
 
-        setStatus("Starting: $goal", running = true)
+        setStatus("Starting…", running = true)
         agentJob = scope.launch {
             val history = mutableListOf<String>()
             var lastSig = ""
@@ -323,16 +326,16 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
                     val jpg = captureScreenJpeg(maxWidth = 448, quality = 50)
                     if (jpg == null) {
-                        setStatus("Screenshot failed — retrying…")
+                        setStatus("Retry cap…")
                         delay(300)
                         continue
                     }
 
                     val note = if (repeats >= 2) "Previous action repeated. Try another position or done." else ""
-                    setStatus("Step $step · asking VPS…")
+                    setStatus("Step $step…")
 
                     val (act, llmMs) = withContext(Dispatchers.IO) {
-                        ollama.nextAction(vpsUrl, model, goal, jpg, history, note)
+                        ollama.nextAction(vpsUrl, model, threads, goal, jpg, history, note)
                     }
                     if (!isActive) break
 

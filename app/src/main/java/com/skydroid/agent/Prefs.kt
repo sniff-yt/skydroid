@@ -8,19 +8,36 @@ object Prefs {
     private const val KEY_MODEL = "model"
     private const val KEY_SPEED = "speed"
     private const val KEY_MAX_STEPS = "max_steps"
+    private const val KEY_THREADS = "num_threads"
 
-    const val DEFAULT_VPS_URL = "http://100.64.0.1:11434"
     const val DEFAULT_MODEL = "qwen3-vl:2b-instruct-q4_K_M"
     const val DEFAULT_SPEED = "fast"
     const val DEFAULT_MAX_STEPS = 25
+    const val DEFAULT_THREADS = 2
+
+    fun normalizeUrl(raw: String): String {
+        var s = raw.trim()
+        if (s.isEmpty()) return ""
+        if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
+            s = "http://$s"
+        }
+        s = s.trimEnd('/')
+        // Strip /api/... if user pasted a full endpoint path
+        val apiIdx = s.indexOf("/api/")
+        if (apiIdx > 8) s = s.substring(0, apiIdx)
+        val afterScheme = s.substringAfter("://")
+        val hasPort = afterScheme.substringBefore("/").contains(":")
+        if (!hasPort) {
+            s = "$s:11434"
+        }
+        return s.trimEnd('/')
+    }
 
     fun getVpsUrl(ctx: Context): String =
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-            .getString(KEY_VPS_URL, DEFAULT_VPS_URL)
+            .getString(KEY_VPS_URL, "")
             ?.trim()
-            ?.trimEnd('/')
             .orEmpty()
-            .ifEmpty { DEFAULT_VPS_URL }
 
     fun getModel(ctx: Context): String =
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -39,12 +56,25 @@ object Prefs {
             .getInt(KEY_MAX_STEPS, DEFAULT_MAX_STEPS)
             .coerceIn(3, 60)
 
-    fun save(ctx: Context, vpsUrl: String, model: String, speed: String, maxSteps: Int) {
+    fun getThreads(ctx: Context): Int =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .getInt(KEY_THREADS, DEFAULT_THREADS)
+            .coerceIn(1, 32)
+
+    fun save(
+        ctx: Context,
+        vpsUrl: String,
+        model: String = getModel(ctx),
+        speed: String = getSpeed(ctx),
+        maxSteps: Int = getMaxSteps(ctx),
+        threads: Int = getThreads(ctx)
+    ) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-            .putString(KEY_VPS_URL, vpsUrl.trim().trimEnd('/'))
-            .putString(KEY_MODEL, model.trim())
+            .putString(KEY_VPS_URL, normalizeUrl(vpsUrl))
+            .putString(KEY_MODEL, model.trim().ifEmpty { DEFAULT_MODEL })
             .putString(KEY_SPEED, speed)
             .putInt(KEY_MAX_STEPS, maxSteps.coerceIn(3, 60))
+            .putInt(KEY_THREADS, threads.coerceIn(1, 32))
             .apply()
     }
 

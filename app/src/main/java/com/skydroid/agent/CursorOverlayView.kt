@@ -33,37 +33,37 @@ class CursorOverlayView(context: Context) : View(context) {
     private var keyBadgeAlpha = 0f
 
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
+        color = Color.parseColor("#6AD8FF")
         style = Paint.Style.FILL
     }
     private val cursorStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#04131C")
+        color = Color.parseColor("#002736")
         style = Paint.Style.STROKE
         strokeWidth = 5f
         strokeJoin = Paint.Join.ROUND
     }
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
+        color = Color.parseColor("#76F5B7")
         style = Paint.Style.STROKE
         strokeWidth = 7f
     }
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4ADE80")
+        color = Color.parseColor("#76F5B7")
         style = Paint.Style.STROKE
         strokeWidth = 10f
         strokeCap = Paint.Cap.ROUND
     }
     private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(230, 14, 24, 42)
+        color = Color.argb(238, 20, 27, 38)
         style = Paint.Style.FILL
     }
     private val badgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
+        color = Color.parseColor("#6AD8FF")
         style = Paint.Style.STROKE
         strokeWidth = 3f
     }
     private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E9F0FB")
+        color = Color.parseColor("#EEF3FC")
         textSize = 38f
         isFakeBoldText = true
     }
