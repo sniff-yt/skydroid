@@ -18,7 +18,7 @@ object Prefs {
     const val DEFAULT_THREADS = 2
 
     fun normalizeUrl(raw: String): String {
-        var s = raw.trim()
+        var s = raw.replace(Regex("\\s+"), "")
         if (s.isEmpty()) return ""
         if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
             s = "http://$s"
@@ -26,8 +26,9 @@ object Prefs {
         s = s.trimEnd('/')
         val apiIdx = s.indexOf("/api/")
         if (apiIdx > 8) s = s.substring(0, apiIdx)
+        val isHttp = s.startsWith("http://", ignoreCase = true)
         val afterScheme = s.substringAfter("://")
-        if (!afterScheme.substringBefore("/").contains(":")) {
+        if (isHttp && !afterScheme.substringBefore("/").contains(":")) {
             s = "$s:11434"
         }
         return s.trimEnd('/')

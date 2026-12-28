@@ -38,12 +38,28 @@ class OllamaClient {
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("X-Pinggy-No-Screen", "1")
+                .header("ngrok-skip-browser-warning", "1")
+                .header("Bypass-Tunnel-Reminder", "true")
+                .build()
+            chain.proceed(req)
+        }
         .build()
 
     private val pullHttp = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.MINUTES)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("X-Pinggy-No-Screen", "1")
+                .header("ngrok-skip-browser-warning", "1")
+                .header("Bypass-Tunnel-Reminder", "true")
+                .build()
+            chain.proceed(req)
+        }
         .build()
 
     private val appSystemPrompt = """
