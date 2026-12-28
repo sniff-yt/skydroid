@@ -10,13 +10,12 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
         android:orientation="vertical"
         android:paddingHorizontal="20dp"
-        android:paddingTop="28dp"
+        android:paddingTop="32dp"
         android:paddingBottom="28dp">
 
-        <!-- Expressive Header -->
+        <!-- Hero Expressive Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -24,31 +23,31 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
+                android:layout_width="60dp"
+                android:layout_height="60dp"
                 android:contentDescription="@string/app_name"
                 android:src="@drawable/ic_skydroid" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="14dp"
+                android:layout_marginStart="16dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="-0.02"
+                    android:fontFamily="sans-serif-black"
+                    android:letterSpacing="-0.03"
                     android:text="SkyDroid"
                     android:textColor="@color/md_on_surface"
-                    android:textSize="26sp" />
+                    android:textSize="32sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Direct AI · Zero API"
+                    android:text="∞ Unlimited · Zero API · Virtual HID"
                     android:textColor="@color/md_on_surface_variant"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -63,103 +62,173 @@
                 android:text="Setup"
                 android:textColor="@color/md_warning"
                 android:textSize="12sp"
+                android:textStyle="bold"
                 app:chipBackgroundColor="@color/md_warning_container"
                 app:chipCornerRadius="999dp"
                 app:chipStrokeWidth="0dp" />
         </LinearLayout>
 
-        <!-- Minimal Readiness Card -->
+        <!-- Expressive Segmented Pill Mode Toggle: App vs Game -->
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/modeGroup"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="24dp"
+            app:checkedButton="@id/btnModeApp"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnModeApp"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="App Mode"
+                android:textAllCaps="false"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:cornerRadius="999dp"
+                app:icon="@drawable/ic_bolt"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="18dp"
+                app:strokeColor="@color/md_outline_variant" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnModeGame"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="Game Mode"
+                android:textAllCaps="false"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:cornerRadius="999dp"
+                app:icon="@drawable/ic_gamepad"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="18dp"
+                app:strokeColor="@color/md_outline_variant" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <!-- Grouped Expressive Status Cards (M3 Expressive List Group Geometry) -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="18dp"
             app:cardBackgroundColor="@color/md_surface_container"
-            app:cardCornerRadius="28dp"
             app:cardElevation="0dp"
+            app:shapeAppearance="@style/Shape.GroupTop"
             app:strokeWidth="0dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="18dp">
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="16dp">
 
-                <!-- Row 1: Accessibility -->
+                <FrameLayout
+                    android:id="@+id/badgeAccess"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:background="@color/md_warning_container">
+
+                    <ImageView
+                        android:id="@+id/iconAccess"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="Accessibility"
+                        android:src="@drawable/ic_access"
+                        app:tint="@color/md_warning" />
+                </FrameLayout>
+
                 <LinearLayout
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginStart="14dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
-                    <View
-                        android:id="@+id/dotAccess"
-                        android:layout_width="10dp"
-                        android:layout_height="10dp"
-                        android:background="@drawable/ic_skydroid" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:fontFamily="sans-serif-medium"
-                            android:text="Screen &amp; Cursor"
-                            android:textColor="@color/md_on_surface"
-                            android:textSize="15sp" />
-
-                        <TextView
-                            android:id="@+id/tvAccessStatus"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Permission needed"
-                            android:textColor="@color/md_on_surface_variant"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnEnableAccess"
-                        style="@style/Widget.Material3.Button.TonalButton"
+                    <TextView
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="0dp"
-                        android:paddingHorizontal="16dp"
-                        android:text="Enable"
-                        android:textAllCaps="false"
-                        android:textSize="13sp"
-                        app:backgroundTint="@color/md_surface_container_highest"
-                        app:cornerRadius="999dp" />
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="Screen &amp; Virtual HID"
+                        android:textColor="@color/md_on_surface"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/tvAccessStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Enable Accessibility"
+                        android:textColor="@color/md_on_surface_variant"
+                        android:textSize="12sp" />
                 </LinearLayout>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginVertical="14dp"
-                    android:background="@color/md_outline_variant" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEnableAccess"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="16dp"
+                    android:text="Enable"
+                    android:textAllCaps="false"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/md_surface_container_highest"
+                    app:cornerRadius="999dp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-                <!-- Row 2: AI Engine -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            app:cardBackgroundColor="@color/md_surface_container"
+            app:cardElevation="0dp"
+            app:shapeAppearance="@style/Shape.GroupBottom"
+            app:strokeWidth="0dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:padding="16dp">
 
-                    <View
-                        android:id="@+id/dotAi"
-                        android:layout_width="10dp"
-                        android:layout_height="10dp"
-                        android:background="@drawable/ic_skydroid" />
+                    <FrameLayout
+                        android:id="@+id/badgeAi"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:background="@color/md_primary_container">
+
+                        <ImageView
+                            android:id="@+id/iconAi"
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="AI Engine"
+                            android:src="@drawable/ic_spark"
+                            app:tint="@color/md_primary" />
+                    </FrameLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_marginStart="14dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
@@ -175,29 +244,39 @@
                             android:id="@+id/tvVpsStatus"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Enter VPS address below"
+                            android:text="Waiting for VPS address"
                             android:textColor="@color/md_on_surface_variant"
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <ProgressBar
-                        android:id="@+id/pbAi"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:indeterminateTint="@color/md_primary"
-                        android:visibility="gone" />
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/swHud"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:contentDescription="Show virtual keyboard strip" />
                 </LinearLayout>
+
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/pbAi"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:indeterminate="true"
+                    android:visibility="gone"
+                    app:indicatorColor="@color/md_primary"
+                    app:trackColor="@color/md_surface_container_high"
+                    app:trackThickness="4dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Auto-Configuration Card -->
+        <!-- Minimal VPS Auto-Setup Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             app:cardBackgroundColor="@color/md_surface_container"
-            app:cardCornerRadius="28dp"
             app:cardElevation="0dp"
+            app:shapeAppearance="@style/Shape.CardXL"
             app:strokeWidth="0dp">
 
             <LinearLayout
@@ -212,10 +291,10 @@
                     android:layout_height="wrap_content"
                     android:hint="VPS IP, Tailscale IP, or host:port"
                     app:boxBackgroundColor="@color/md_surface_container_high"
-                    app:boxCornerRadiusBottomEnd="20dp"
-                    app:boxCornerRadiusBottomStart="20dp"
-                    app:boxCornerRadiusTopEnd="20dp"
-                    app:boxCornerRadiusTopStart="20dp"
+                    app:boxCornerRadiusBottomEnd="22dp"
+                    app:boxCornerRadiusBottomStart="22dp"
+                    app:boxCornerRadiusTopEnd="22dp"
+                    app:boxCornerRadiusTopStart="22dp"
                     app:boxStrokeColor="@color/md_primary"
                     app:boxStrokeWidth="0dp"
                     app:boxStrokeWidthFocused="1.5dp"
@@ -231,37 +310,58 @@
                         android:textSize="15sp" />
                 </com.google.android.material.textfield.TextInputLayout>
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnAutoConfig"
-                    style="@style/Widget.Material3.Button.TonalButton"
+                <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:layout_marginTop="12dp"
-                    android:text="Auto Configure AI"
-                    android:textAllCaps="false"
-                    android:textColor="@color/md_on_primary_container"
-                    android:textSize="14sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/md_primary_container"
-                    app:cornerRadius="999dp" />
-
-                <!-- Collapsible minimal advanced tuning -->
-                <TextView
-                    android:id="@+id/tvToggleAdvanced"
-                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="10dp"
-                    android:padding="6dp"
-                    android:text="Advanced ▾"
-                    android:textColor="@color/md_on_surface_variant"
-                    android:textSize="12sp" />
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAutoConfig"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="0dp"
+                        android:layout_height="48dp"
+                        android:layout_weight="1"
+                        android:text="Auto Configure AI"
+                        android:textAllCaps="false"
+                        android:textColor="@color/md_on_primary_container"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/md_primary_container"
+                        app:cornerRadius="999dp"
+                        app:icon="@drawable/ic_spark"
+                        app:iconGravity="textStart"
+                        app:iconSize="18dp"
+                        app:iconTint="@color/md_primary" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnToggleAdvanced"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="8dp"
+                        android:contentDescription="Advanced settings"
+                        android:insetLeft="0dp"
+                        android:insetTop="0dp"
+                        android:insetRight="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        app:backgroundTint="@color/md_surface_container_high"
+                        app:cornerRadius="999dp"
+                        app:icon="@drawable/ic_tune"
+                        app:iconGravity="textStart"
+                        app:iconPadding="0dp"
+                        app:iconSize="20dp"
+                        app:iconTint="@color/md_on_surface_variant" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/layoutAdvanced"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="12dp"
                     android:orientation="vertical"
                     android:visibility="gone">
 
@@ -303,7 +403,7 @@
 
                         <EditText
                             android:id="@+id/etThreads"
-                            android:layout_width="74dp"
+                            android:layout_width="72dp"
                             android:layout_height="44dp"
                             android:layout_marginStart="8dp"
                             android:background="@color/md_surface_container_high"
@@ -316,15 +416,15 @@
 
                         <EditText
                             android:id="@+id/etMaxSteps"
-                            android:layout_width="74dp"
+                            android:layout_width="76dp"
                             android:layout_height="44dp"
                             android:layout_marginStart="8dp"
                             android:background="@color/md_surface_container_high"
                             android:gravity="center"
-                            android:hint="Steps"
+                            android:hint="∞"
                             android:inputType="number"
                             android:textColor="@color/md_on_surface"
-                            android:textColorHint="@color/md_on_surface_variant"
+                            android:textColorHint="@color/md_secondary"
                             android:textSize="13sp" />
                     </LinearLayout>
 
@@ -332,7 +432,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Defaults: Fast · 2 CPU threads · 25 max steps · 448px JPEG"
+                        android:text="Steps blank or 0 = ∞ Unlimited · Toggle switch shows WASD strip"
                         android:textColor="@color/md_on_surface_variant"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -344,20 +444,24 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
-        <!-- Single Expressive Primary Action -->
+        <!-- Expressive Giant Pill Primary Action -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnLaunchOverlay"
             android:layout_width="match_parent"
-            android:layout_height="60dp"
+            android:layout_height="64dp"
             android:layout_marginTop="24dp"
             android:letterSpacing="0.01"
             android:text="Start SkyDroid"
             android:textAllCaps="false"
             android:textColor="@color/md_on_primary"
-            android:textSize="17sp"
+            android:textSize="18sp"
             android:textStyle="bold"
             app:backgroundTint="@color/md_primary"
-            app:cornerRadius="999dp" />
+            app:cornerRadius="999dp"
+            app:icon="@drawable/ic_play"
+            app:iconGravity="textStart"
+            app:iconSize="22dp"
+            app:iconTint="@color/md_on_primary" />
 
     </LinearLayout>
 </ScrollView>

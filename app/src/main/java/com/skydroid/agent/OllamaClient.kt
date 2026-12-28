@@ -18,7 +18,8 @@ data class AgentAction(
     val text: String = "",
     val key: String = "",
     val app: String = "",
-    val ms: Long = 400L,
+    val ms: Long = 350L,
+    val count: Int = 1,
     val note: String = ""
 )
 
@@ -45,21 +46,38 @@ class OllamaClient {
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private val systemPrompt = """
+    private val appSystemPrompt = """
 You control an Android phone with a virtual mouse and keyboard.
 NO thinking. NO explanations. Output ONE raw JSON object for the SINGLE next action.
 Coordinates are normalized 0..1000 (x=0 left, x=1000 right, y=0 top, y=1000 bottom).
 Actions:
 - {"action":"tap","x":500,"y":500}
 - {"action":"double_tap","x":500,"y":500}
-- {"action":"long_press","x":500,"y":500}
-- {"action":"swipe","x":500,"y":800,"x2":500,"y2":250}
+- {"action":"rapid_tap","x":500,"y":500,"count":5,"ms":70}
+- {"action":"hold","x":500,"y":500,"ms":800}
+- {"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":240}
+- {"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":400}
 - {"action":"type","text":"hello"}
-- {"action":"key","key":"back|home|recents|enter|backspace|space"}
+- {"action":"key","key":"back|home|recents|enter|backspace|space|w|a|s|d|up|down|left|right"}
 - {"action":"open","app":"settings|chrome|youtube|whatsapp|camera|gmail|files|calculator|maps"}
-- {"action":"wait","ms":500}
+- {"action":"wait","ms":300}
 - {"action":"done","note":"short result"}
-Act directly. Prefer open to launch apps. Return done immediately once goal is achieved.
+Act directly. Prefer open to launch apps. Return done once goal is achieved.
+""".trimIndent()
+
+    private val gameSystemPrompt = """
+You play an Android game in real time using a virtual mouse and virtual keyboard.
+NO thinking. Output ONE raw JSON action immediately. Never output done while playing.
+Coords 0..1000 (x=0 left, x=1000 right, y=0 top, y=1000 bottom).
+Actions:
+- {"action":"tap","x":820,"y":760} (single attack/jump/menu click)
+- {"action":"rapid_tap","x":820,"y":760,"count":5,"ms":60} (combo/fire spam)
+- {"action":"hold","x":200,"y":760,"ms":700} (hold button or charge)
+- {"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":180} (steer/dodge/jump/aim/drag)
+- {"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":450} (2 fingers: left move + right action)
+- {"action":"key","key":"w|a|s|d|up|down|left|right|space|fire","ms":450} (virtual keyboard WASD joystick & space)
+- {"action":"wait","ms":200}
+Play aggressively toward the goal. Keep acting every frame.
 """.trimIndent()
 
     private val actionSchema = JSONObject(
@@ -67,7 +85,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
         {
           "type": "object",
           "properties": {
-            "action": {"type":"string","enum":["tap","double_tap","long_press","swipe","type","key","open","wait","done"]},
+            "action": {"type":"string","enum":["tap","double_tap","rapid_tap","long_press","hold","swipe","dual","type","key","open","wait","done"]},
             "x": {"type":"number"},
             "y": {"type":"number"},
             "x2": {"type":"number"},
@@ -76,6 +94,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             "key": {"type":"string"},
             "app": {"type":"string"},
             "ms": {"type":"integer"},
+            "count": {"type":"integer"},
             "note": {"type":"string"}
           },
           "required": ["action"]
@@ -95,13 +114,6 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
         return models.first()
     }
 
-    /**
-     * One-tap AI auto-configuration:
-     * 1) Normalizes host/port
-     * 2) Probes /api/tags & measures latency
-     * 3) Auto-selects best installed vision model (or pulls qwen3-vl:2b-instruct-q4_K_M if missing)
-     * 4) Pre-warms model in RAM with num_thread & num_ctx=1024
-     */
     fun autoConfigure(
         rawUrl: String,
         preferredModel: String = Prefs.DEFAULT_MODEL,
@@ -140,7 +152,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             if (!autoPullIfMissing) {
                 return AutoConfigResult(false, base, preferredModel, pingMs, "No model found on VPS")
             }
-            onProgress("Pulling $preferredModel on VPS…")
+            onProgress("Pulling $preferredModel…")
             try {
                 val pullBody = JSONObject().put("name", preferredModel).put("stream", false)
                 val pullReq = Request.Builder()
@@ -159,7 +171,6 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             }
         }
 
-        // Pre-warm into RAM with optimal container CPU thread count
         onProgress("Warming $chosen (${numThreads}t)…")
         val warmOk = runCatching {
             val warmBody = JSONObject().apply {
@@ -178,9 +189,9 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
         }.getOrDefault(false)
 
         val statusMsg = buildString {
-            append(if (didPull) "Pulled & ready" else "Auto-ready")
+            append(if (didPull) "Pulled & ready" else "Ready")
             append(" · ").append(chosen)
-            append(" · ").append(pingMs).append(" ms")
+            append(" · ").append(pingMs).append("ms")
             if (!warmOk) append(" (cold)")
         }
         return AutoConfigResult(true, base, chosen, pingMs, statusMsg, didPull)
@@ -190,6 +201,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
         vpsUrl: String,
         model: String,
         numThreads: Int,
+        gameMode: Boolean,
         goal: String,
         jpegBytes: ByteArray,
         history: List<String>,
@@ -201,7 +213,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
         val userPrompt = buildString {
             append("GOAL: ").append(goal)
             if (history.isNotEmpty()) {
-                append("\nLAST: ").append(history.takeLast(4).joinToString(" | "))
+                append("\nLAST: ").append(history.takeLast(if (gameMode) 3 else 4).joinToString(" | "))
             }
             if (extraNote.isNotBlank()) {
                 append("\nNOTE: ").append(extraNote)
@@ -217,11 +229,11 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             put("options", JSONObject().apply {
                 put("num_thread", numThreads.coerceIn(1, 32))
                 put("temperature", 0)
-                put("num_predict", 40)
+                put("num_predict", 44)
                 put("num_ctx", 1024)
             })
             put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", systemPrompt))
+                put(JSONObject().put("role", "system").put("content", if (gameMode) gameSystemPrompt else appSystemPrompt))
                 put(JSONObject().apply {
                     put("role", "user")
                     put("content", userPrompt)
@@ -265,7 +277,8 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             text = o.optString("text", ""),
             key = o.optString("key", ""),
             app = o.optString("app", ""),
-            ms = o.optLong("ms", 400L).coerceIn(50L, 3000L),
+            ms = o.optLong("ms", 350L).coerceIn(40L, 5000L),
+            count = o.optInt("count", 1).coerceIn(1, 12),
             note = o.optString("note", "")
         )
     }
