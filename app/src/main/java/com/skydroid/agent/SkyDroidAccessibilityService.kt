@@ -21,6 +21,8 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -50,12 +52,13 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ollama = OllamaClient()
+    private val annotator = AiFrameAnnotator()
 
     private lateinit var wm: WindowManager
-    private var cursorView: CursorOverlayView? = null
     private var barView: LinearLayout? = null
+    private var barParams: WindowManager.LayoutParams? = null
     private var statusTv: TextView? = null
-    private var modeChip: TextView? = null
+    private var modeBtn: TextView? = null
     private var goalEt: EditText? = null
     private var actionBtn: Button? = null
 
@@ -63,6 +66,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private var screenW = 1080
     private var screenH = 2400
     private var activeGameMode = false
+    private var lastScreenshotAt = 0L
 
     private val appPackages = mapOf(
         "settings" to "com.android.settings",
@@ -72,6 +76,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         "gmail" to "com.google.android.gm",
         "maps" to "com.google.android.apps.maps",
         "play store" to "com.android.vending",
+        "playstore" to "com.android.vending",
         "camera" to "com.android.camera2",
         "photos" to "com.google.android.apps.photos",
         "gallery" to "com.google.android.apps.photos",
@@ -119,66 +124,65 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
-    fun isOverlayShowing(): Boolean = barView != null && cursorView != null
+    fun isOverlayShowing(): Boolean = barView != null
 
     fun syncModeFromPrefs() {
         activeGameMode = Prefs.isGameMode(this)
-        cursorView?.configure(activeGameMode, Prefs.showVirtualHud(this))
         updateModeChip()
     }
 
-    private fun updateModeChip() {
-        modeChip?.apply {
-            text = if (activeGameMode) "GAME" else "APP"
-            setTextColor(Color.parseColor(if (activeGameMode) "#26145B" else "#002636"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (activeGameMode) "#CDBBFF" else "#78DCFF"))
-                cornerRadius = dp(999).toFloat()
-            }
+    /**
+     * Keeps the floating bar non-focusable while idle/running so underlying apps & games
+     * receive all input focus, keyboard typing, and Back key events cleanly.
+     */
+    private fun setBarFocusable(focusable: Boolean) {
+        val bar = barView ?: return
+        val params = barParams ?: return
+        val nextFlags = if (focusable) {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         }
-        val running = agentJob?.isActive == true
-        if (!running) {
-            (actionBtn?.background as? GradientDrawable)?.setColor(
-                Color.parseColor(if (activeGameMode) "#CDBBFF" else "#78DCFF")
-            )
-            actionBtn?.setTextColor(Color.parseColor(if (activeGameMode) "#26145B" else "#002636"))
+        if (params.flags != nextFlags) {
+            params.flags = nextFlags
+            runCatching { wm.updateViewLayout(bar, params) }
+        }
+        if (!focusable) {
+            goalEt?.let { et ->
+                et.clearFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.hideSoftInputFromWindow(et.windowToken, 0)
+            }
         }
     }
 
+    private fun updateModeChip() {
+        modeBtn?.apply {
+            text = if (activeGameMode) "Game" else "App"
+            setTextColor(Color.parseColor(if (activeGameMode) "#E8DEF8" else "#D3E3FD"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (activeGameMode) "#4A4458" else "#0842A0"))
+                cornerRadius = dp(8).toFloat()
+            }
+        }
+    }
+
+    /** Clean, minimal control pill only. Virtual cursor & keyboard are AI-only on captured frames. */
     fun showOverlay() {
         activeGameMode = Prefs.isGameMode(this)
-        if (cursorView != null && barView != null) {
-            cursorView?.configure(activeGameMode, Prefs.showVirtualHud(this))
+        if (barView != null) {
             updateModeChip()
             return
         }
         refreshScreenSize()
 
-        // 1) Click-through virtual mouse, dual-touch, and WASD keyboard HUD layer
-        val cView = CursorOverlayView(this).apply {
-            configure(activeGameMode, Prefs.showVirtualHud(this@SkyDroidAccessibilityService))
-        }
-        val cParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        )
-        wm.addView(cView, cParams)
-        cursorView = cView
-
-        // 2) Material 3 Expressive draggable pill dock
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(12))
+            setPadding(dp(12), dp(8), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.argb(244, 16, 21, 34))
-                cornerRadius = dp(28).toFloat()
-                setStroke(dp(1), Color.parseColor("#2A354E"))
+                setColor(Color.argb(242, 26, 29, 36))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#303540"))
             }
         }
 
@@ -186,47 +190,51 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(this).apply {
-            text = "⠿  SkyDroid  ∞"
-            setTextColor(Color.parseColor("#F1F5FF"))
+
+        val handle = TextView(this).apply {
+            text = "SkyDroid"
+            setTextColor(Color.parseColor("#E3E6EE"))
             textSize = 12f
-            setPadding(0, 0, dp(8), 0)
+            setPadding(dp(2), dp(2), dp(8), dp(2))
         }
+
         val chip = TextView(this).apply {
-            textSize = 10f
-            setPadding(dp(9), dp(3), dp(9), dp(3))
+            textSize = 11f
+            setPadding(dp(8), dp(2), dp(8), dp(2))
             setOnClickListener {
                 activeGameMode = !activeGameMode
                 Prefs.setGameMode(this@SkyDroidAccessibilityService, activeGameMode)
-                cursorView?.configure(activeGameMode, Prefs.showVirtualHud(this@SkyDroidAccessibilityService))
                 updateModeChip()
-                statusTv?.text = if (activeGameMode) "Game mode · WASD + dual touch" else "App mode · Direct"
+                statusTv?.text = if (activeGameMode) "Game mode" else "App mode"
             }
         }
-        modeChip = chip
+        modeBtn = chip
 
         val status = TextView(this).apply {
-            text = "Ready"
-            setTextColor(Color.parseColor("#9AA9C7"))
+            text = "Idle"
+            setTextColor(Color.parseColor("#9AA0AE"))
             textSize = 11f
             gravity = Gravity.END
+            isSingleLine = true
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
                 marginEnd = dp(8)
             }
         }
         statusTv = status
 
         val closeBtn = TextView(this).apply {
-            text = "✕"
-            setTextColor(Color.parseColor("#9AA9C7"))
-            textSize = 15f
+            text = "Close"
+            setTextColor(Color.parseColor("#9AA0AE"))
+            textSize = 11f
             setPadding(dp(6), dp(2), dp(2), dp(2))
             setOnClickListener {
                 stopAgent("Closed")
                 hideOverlay()
             }
         }
-        topRow.addView(title)
+
+        topRow.addView(handle)
         topRow.addView(chip)
         topRow.addView(status)
         topRow.addView(closeBtn)
@@ -234,48 +242,61 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(9), 0, 0)
+            setPadding(0, dp(8), 0, 0)
         }
+
         val et = EditText(this).apply {
-            hint = if (activeGameMode) "Game goal (e.g. survive & shoot)…" else "Tell AI what to do…"
-            setHintTextColor(Color.parseColor("#6D7D99"))
-            setTextColor(Color.parseColor("#F1F5FF"))
-            textSize = 14f
+            hint = "Command"
+            setHintTextColor(Color.parseColor("#6E7482"))
+            setTextColor(Color.parseColor("#E3E6EE"))
+            textSize = 13f
             isSingleLine = true
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1E273B"))
-                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#232730"))
+                cornerRadius = dp(12).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
+            }
+            setOnTouchListener { v, ev ->
+                if (ev.action == MotionEvent.ACTION_DOWN) {
+                    setBarFocusable(true)
+                    v.requestFocus()
+                    v.postDelayed({
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                        imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+                    }, 80)
+                }
+                false
+            }
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                    triggerRunFromBar()
+                    true
+                } else false
             }
         }
         goalEt = et
 
         val btn = Button(this).apply {
-            text = "Go"
+            text = "Run"
             isAllCaps = false
             textSize = 13f
+            setTextColor(Color.parseColor("#062E6F"))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#78DCFF"))
-                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#A8C7FA"))
+                cornerRadius = dp(12).toFloat()
             }
-            setTextColor(Color.parseColor("#002636"))
-            minWidth = dp(64)
-            minimumHeight = dp(40)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            minWidth = dp(58)
+            minimumHeight = dp(34)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
             setOnClickListener {
                 if (agentJob?.isActive == true) {
                     stopAgent("Stopped")
                 } else {
-                    val goal = et.text?.toString()?.trim().orEmpty()
-                        .ifEmpty { if (activeGameMode) "Play the game and win" else "" }
-                    if (goal.isNotEmpty()) {
-                        startAgent(goal)
-                    } else {
-                        status.text = "Type a goal"
-                    }
+                    triggerRunFromBar()
                 }
             }
         }
@@ -288,43 +309,60 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         container.addView(inputRow)
 
         val dm: DisplayMetrics = resources.displayMetrics
-        val bParams = WindowManager.LayoutParams(
+        val params = WindowManager.LayoutParams(
             (dm.widthPixels * 0.92f).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            // Start non-focusable so underlying apps & games never lose keyboard/back focus!
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(44)
+            y = dp(40)
         }
 
-        // Smooth drag handle on title row
+        // Drag handle
         var downY = 0f
         var startY = 0
-        title.setOnTouchListener { _, ev ->
+        handle.setOnTouchListener { _, ev ->
             when (ev.action) {
-                MotionEvent.ACTION_DOWN -> { downY = ev.rawY; startY = bParams.y; true }
+                MotionEvent.ACTION_DOWN -> {
+                    setBarFocusable(false)
+                    downY = ev.rawY
+                    startY = params.y
+                    true
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    bParams.y = (startY + (ev.rawY - downY).toInt()).coerceAtLeast(dp(10))
-                    wm.updateViewLayout(container, bParams)
+                    params.y = (startY + (ev.rawY - downY).toInt()).coerceAtLeast(dp(8))
+                    runCatching { wm.updateViewLayout(container, params) }
                     true
                 }
                 else -> false
             }
         }
 
-        wm.addView(container, bParams)
+        wm.addView(container, params)
         barView = container
+        barParams = params
+    }
+
+    private fun triggerRunFromBar() {
+        setBarFocusable(false)
+        val raw = goalEt?.text?.toString()?.trim().orEmpty()
+        val goal = raw.ifEmpty { if (activeGameMode) "Play the game and keep progressing" else "" }
+        if (goal.isEmpty()) {
+            statusTv?.text = "Enter a command"
+            return
+        }
+        startAgent(goal)
     }
 
     fun hideOverlay() {
-        cursorView?.let { runCatching { wm.removeView(it) } }
         barView?.let { runCatching { wm.removeView(it) } }
-        cursorView = null
         barView = null
+        barParams = null
         statusTv = null
-        modeChip = null
+        modeBtn = null
         goalEt = null
         actionBtn = null
     }
@@ -333,13 +371,11 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         scope.launch {
             statusTv?.text = msg
             if (running != null) {
-                actionBtn?.text = if (running) "Stop" else "Go"
-                if (running) {
-                    (actionBtn?.background as? GradientDrawable)?.setColor(Color.parseColor("#FF8E82"))
-                    actionBtn?.setTextColor(Color.parseColor("#410E0B"))
-                } else {
-                    updateModeChip()
-                }
+                actionBtn?.text = if (running) "Stop" else "Run"
+                (actionBtn?.background as? GradientDrawable)?.setColor(
+                    Color.parseColor(if (running) "#F2B8B5" else "#A8C7FA")
+                )
+                actionBtn?.setTextColor(Color.parseColor(if (running) "#601410" else "#062E6F"))
             }
         }
     }
@@ -347,46 +383,60 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     fun stopAgent(reason: String = "Stopped") {
         agentJob?.cancel()
         agentJob = null
-        cursorView?.hideAll()
+        annotator.reset()
         setStatus(reason, running = false)
     }
 
     fun startAgent(goal: String) {
         showOverlay()
+        setBarFocusable(false)
         agentJob?.cancel()
+        annotator.reset()
+
         val vpsUrl = Prefs.getVpsUrl(this)
+        if (vpsUrl.isEmpty()) {
+            setStatus("Set server URL first", running = false)
+            return
+        }
         val model = Prefs.getModel(this)
         val threads = Prefs.getThreads(this)
         val speed = Prefs.getSpeed(this)
-        val maxSteps = Prefs.getMaxSteps(this) // 0 = UNLIMITED
+        val maxSteps = Prefs.getMaxSteps(this) // 0 = Unlimited
         val isGame = activeGameMode
         val settleMs = Prefs.settleDelayMs(speed, isGame)
         val capW = if (isGame) 384 else 448
-        val capQ = if (isGame) 45 else 50
+        val capQ = if (isGame) 48 else 55
 
-        setStatus(if (maxSteps == 0) "∞ Running…" else "Starting…", running = true)
+        setStatus("Starting", running = true)
         agentJob = scope.launch {
             val history = mutableListOf<String>()
             var lastSig = ""
             var repeats = 0
             var step = 0
+            var capFailures = 0
 
             try {
                 while (isActive && (maxSteps == 0 || step < maxSteps)) {
                     step++
                     refreshScreenSize()
 
-                    val jpg = captureScreenJpeg(maxWidth = capW, quality = capQ)
+                    val (jpg, errMsg) = captureAnnotatedAiJpeg(capW, capQ, isGame)
                     if (jpg == null) {
-                        setStatus("Cap retry…")
-                        delay(180)
+                        capFailures++
+                        setStatus(errMsg)
+                        if (capFailures >= 8) {
+                            setStatus("Capture failed: $errMsg", running = false)
+                            return@launch
+                        }
+                        delay(450)
                         continue
                     }
+                    capFailures = 0
 
                     val note = if (!isGame && repeats >= 2) {
-                        "Previous action repeated. Try another position or done."
+                        "Last action repeated. Try a different coordinate, swipe, or done."
                     } else ""
-                    setStatus(if (maxSteps == 0) "#$step/∞" else "#$step/$maxSteps")
+                    setStatus(if (maxSteps == 0) "Step $step · thinking" else "$step/$maxSteps · working")
 
                     val (act, llmMs) = withContext(Dispatchers.IO) {
                         ollama.nextAction(vpsUrl, model, threads, isGame, goal, jpg, history, note)
@@ -398,144 +448,177 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
                     val summary = executeAction(act)
                     history.add(summary)
-                    setStatus("#$step $summary · ${llmMs}ms")
+                    setStatus("#$step $summary (${llmMs}ms)")
 
                     if (!isGame && act.action == "done") {
-                        cursorView?.hideAll()
                         setStatus("Done (${llmMs}ms)", running = false)
                         return@launch
                     }
                     if (!isGame && repeats >= 4) {
-                        cursorView?.hideAll()
-                        setStatus("Stopped (loop)", running = false)
+                        setStatus("Stopped: stuck", running = false)
                         return@launch
                     }
                     delay(settleMs)
                 }
-                cursorView?.hideAll()
                 setStatus("Done ($step steps)", running = false)
             } catch (_: kotlinx.coroutines.CancellationException) {
-                // Normal stop
+                // Normal cancel
             } catch (e: Exception) {
-                cursorView?.hideAll()
-                setStatus("Err: ${e.message?.take(36)}", running = false)
+                setStatus("Err: ${e.message?.take(42) ?: "unknown"}", running = false)
             }
         }
     }
 
-    private suspend fun captureScreenJpeg(maxWidth: Int, quality: Int): ByteArray? {
-        cursorView?.visibility = View.INVISIBLE
+    /**
+     * Android 11+ rate-limits AccessibilityService.takeScreenshot() to ~1/sec
+     * (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT = 3). Respecting that cooldown avoids
+     * infinite failed capture retries.
+     */
+    private suspend fun captureAnnotatedAiJpeg(
+        maxWidth: Int,
+        quality: Int,
+        gameMode: Boolean
+    ): Pair<ByteArray?, String> {
+        val elapsed = System.currentTimeMillis() - lastScreenshotAt
+        if (elapsed < 1050L) {
+            delay(1050L - elapsed)
+        }
+        // Keep the floating control bar hidden only during the actual capture frame so AI sees clean app UI
         barView?.visibility = View.INVISIBLE
-        delay(if (activeGameMode) 28L else 55L)
-        val result = suspendCancellableCoroutine<ByteArray?> { cont ->
+        delay(35L)
+        val result = suspendCancellableCoroutine<Pair<ByteArray?, String>> { cont ->
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
                 mainExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
-                        val hw = screenshot.hardwareBuffer
-                        val bmp = Bitmap.wrapHardwareBuffer(hw, screenshot.colorSpace)
-                            ?.copy(Bitmap.Config.ARGB_8888, false)
-                        hw.close()
-                        if (bmp == null) { cont.resume(null); return }
-                        val scaled = if (bmp.width > maxWidth) {
-                            val h = (bmp.height * (maxWidth.toFloat() / bmp.width)).toInt().coerceAtLeast(1)
-                            Bitmap.createScaledBitmap(bmp, maxWidth, h, true).also {
-                                if (it !== bmp) bmp.recycle()
+                        lastScreenshotAt = System.currentTimeMillis()
+                        try {
+                            val hw = screenshot.hardwareBuffer
+                            val soft = Bitmap.wrapHardwareBuffer(hw, screenshot.colorSpace)
+                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                            hw.close()
+                            if (soft == null) {
+                                cont.resume(null to "Blank frame")
+                                return
                             }
-                        } else bmp
-                        val out = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                        scaled.recycle()
-                        cont.resume(out.toByteArray())
+                            val scaled = if (soft.width > maxWidth) {
+                                val h = (soft.height * (maxWidth.toFloat() / soft.width)).toInt().coerceAtLeast(1)
+                                Bitmap.createScaledBitmap(soft, maxWidth, h, true).also {
+                                    if (it !== soft) soft.recycle()
+                                }
+                            } else soft
+
+                            // Draw virtual mouse cursor, swipe vector, grid & keyboard state ONLY for AI
+                            val annotated = annotator.annotateForAi(scaled, gameMode)
+                            scaled.recycle()
+
+                            val out = ByteArrayOutputStream()
+                            annotated.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                            annotated.recycle()
+                            cont.resume(out.toByteArray() to "")
+                        } catch (e: Exception) {
+                            cont.resume(null to (e.message ?: "Encode error"))
+                        }
                     }
-                    override fun onFailure(errorCode: Int) = cont.resume(null)
+
+                    override fun onFailure(errorCode: Int) {
+                        val reason = when (errorCode) {
+                            ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR -> "Internal error"
+                            ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "No access"
+                            ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "Rate limit"
+                            ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> "Bad display"
+                            else -> "Cap err $errorCode"
+                        }
+                        if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                            lastScreenshotAt = System.currentTimeMillis()
+                        }
+                        cont.resume(null to reason)
+                    }
                 }
             )
         }
-        cursorView?.visibility = View.VISIBLE
         barView?.visibility = View.VISIBLE
         return result
     }
 
     private suspend fun executeAction(act: AgentAction): String = when (act.action) {
         "tap" -> {
+            annotator.recordTap(act.x, act.y)
             val px = act.x / 1000f * screenW
             val py = act.y / 1000f * screenH
-            cursorView?.animateTap(px, py)
-            delay(if (activeGameMode) 55L else 130L)
-            dispatchTap(px, py, 40L)
-            "tap(${act.x.toInt()},${act.y.toInt()})"
+            val ok = dispatchTap(px, py, 45L)
+            if (ok) "tap(${act.x.toInt()},${act.y.toInt()})" else "tap_fail"
         }
         "double_tap" -> {
+            annotator.recordTap(act.x, act.y)
             val px = act.x / 1000f * screenW
             val py = act.y / 1000f * screenH
-            cursorView?.animateTap(px, py)
-            delay(90)
-            dispatchTap(px, py, 35L)
-            delay(70)
-            dispatchTap(px, py, 35L)
+            dispatchTap(px, py, 40L)
+            delay(75)
+            dispatchTap(px, py, 40L)
             "2x(${act.x.toInt()},${act.y.toInt()})"
         }
         "rapid_tap" -> {
+            annotator.recordTap(act.x, act.y)
             val px = act.x / 1000f * screenW
             val py = act.y / 1000f * screenH
             val n = act.count.coerceIn(2, 12)
             val gap = act.ms.coerceIn(45L, 260L)
-            cursorView?.animateTap(px, py, gap * n)
             repeat(n) {
                 dispatchTap(px, py, 32L)
                 delay(gap)
             }
-            "rapid×$n"
+            "rapid x$n"
         }
         "long_press", "hold" -> {
+            annotator.recordTap(act.x, act.y)
             val px = act.x / 1000f * screenW
             val py = act.y / 1000f * screenH
             val dur = if (act.action == "hold") act.ms.coerceIn(150L, 4000L) else 650L
-            cursorView?.animateTap(px, py, dur)
             dispatchTap(px, py, dur)
-            "hold(${dur}ms)"
+            "hold ${dur}ms"
         }
         "swipe" -> {
-            val x1 = act.x / 1000f * screenW
-            val y1 = act.y / 1000f * screenH
-            val x2 = act.x2 / 1000f * screenW
-            val y2 = act.y2 / 1000f * screenH
-            val dur = act.ms.coerceIn(80L, 1200L)
-            cursorView?.animateSwipe(x1, y1, x2, y2, dur)
-            dispatchSwipe(x1, y1, x2, y2, dur)
-            "swipe"
+            annotator.recordSwipe(act.x, act.y, act.x2, act.y2)
+            val ok = dispatchSwipe(
+                act.x / 1000f * screenW,
+                act.y / 1000f * screenH,
+                act.x2 / 1000f * screenW,
+                act.y2 / 1000f * screenH,
+                act.ms.coerceIn(80L, 1200L)
+            )
+            if (ok) "swipe" else "swipe_fail"
         }
         "dual" -> {
-            val x1 = act.x / 1000f * screenW
-            val y1 = act.y / 1000f * screenH
-            val x2 = act.x2 / 1000f * screenW
-            val y2 = act.y2 / 1000f * screenH
-            val dur = act.ms.coerceIn(120L, 2500L)
-            cursorView?.animateDualTouch(x1, y1, x2, y2, dur)
-            dispatchDualTouch(x1, y1, x2, y2, dur)
-            "dual(${dur}ms)"
+            annotator.recordTap(act.x2, act.y2)
+            val ok = dispatchDualTouch(
+                act.x / 1000f * screenW,
+                act.y / 1000f * screenH,
+                act.x2 / 1000f * screenW,
+                act.y2 / 1000f * screenH,
+                act.ms.coerceIn(120L, 2500L)
+            )
+            if (ok) "dual" else "dual_fail"
         }
         "type" -> {
-            cursorView?.flashKey(act.text, act.text)
-            val ok = typeTextIntoFocused(act.text)
-            if (ok) "type(${act.text.take(14)})" else "no_focus"
+            annotator.recordKey(act.text.take(10))
+            if (typeTextIntoFocused(act.text)) "type(${act.text.take(12)})" else "no_input"
         }
         "key" -> {
             val k = act.key.lowercase().trim()
-            cursorView?.flashKey(k, k.uppercase())
+            annotator.recordKey(k)
             pressVirtualKey(k, act.ms.coerceIn(120L, 1500L))
             "key($k)"
         }
         "open" -> {
             val launched = launchAppByName(act.app)
-            delay(600)
+            delay(650)
             if (launched) "open(${act.app})" else "no_app(${act.app})"
         }
         "wait" -> {
             delay(act.ms)
-            "wait(${act.ms}ms)"
+            "wait ${act.ms}ms"
         }
         "done" -> "done"
         else -> "noop"
@@ -545,23 +628,24 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         suspendCancellableCoroutine { cont ->
             val p = Path().apply { moveTo(x, y) }
             val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
-            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
-                override fun onCompleted(g: GestureDescription?) = cont.resume(true)
-                override fun onCancelled(g: GestureDescription?) = cont.resume(false)
+            val sent = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                override fun onCancelled(g: GestureDescription?) { if (cont.isActive) cont.resume(false) }
             }, null)
+            if (!sent && cont.isActive) cont.resume(false)
         }
 
     private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
         suspendCancellableCoroutine { cont ->
             val p = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
             val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
-            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
-                override fun onCompleted(g: GestureDescription?) = cont.resume(true)
-                override fun onCancelled(g: GestureDescription?) = cont.resume(false)
+            val sent = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                override fun onCancelled(g: GestureDescription?) { if (cont.isActive) cont.resume(false) }
             }, null)
+            if (!sent && cont.isActive) cont.resume(false)
         }
 
-    /** Simultaneous 2-finger gesture (e.g. left thumb joystick + right thumb shoot/jump). */
     private suspend fun dispatchDualTouch(
         x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long
     ): Boolean = suspendCancellableCoroutine { cont ->
@@ -571,10 +655,11 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(p1, 0L, durationMs))
             .addStroke(GestureDescription.StrokeDescription(p2, 0L, durationMs))
             .build()
-        dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(g: GestureDescription?) = cont.resume(true)
-            override fun onCancelled(g: GestureDescription?) = cont.resume(false)
+        val sent = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+            override fun onCancelled(g: GestureDescription?) { if (cont.isActive) cont.resume(false) }
         }, null)
+        if (!sent && cont.isActive) cont.resume(false)
     }
 
     private fun findEditableNode(): AccessibilityNodeInfo? {
@@ -603,18 +688,17 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     }
 
     private suspend fun pressVirtualKey(key: String, holdMs: Long) {
-        // In Game Mode, map WASD / Arrow / Space / Fire directly to virtual joystick & action buttons
         if (activeGameMode) {
             val cx = 0.20f * screenW
             val cy = 0.76f * screenH
             val r = 0.13f * screenW.coerceAtMost(screenH)
             when (key) {
-                "w", "up" -> { cursorView?.animateSwipe(cx, cy, cx, cy - r, holdMs); dispatchSwipe(cx, cy, cx, cy - r, holdMs); return }
-                "s", "down" -> { cursorView?.animateSwipe(cx, cy, cx, cy + r, holdMs); dispatchSwipe(cx, cy, cx, cy + r, holdMs); return }
-                "a", "left" -> { cursorView?.animateSwipe(cx, cy, cx - r, cy, holdMs); dispatchSwipe(cx, cy, cx - r, cy, holdMs); return }
-                "d", "right" -> { cursorView?.animateSwipe(cx, cy, cx + r, cy, holdMs); dispatchSwipe(cx, cy, cx + r, cy, holdMs); return }
-                "space", "jump" -> { val x = 0.84f * screenW; val y = 0.78f * screenH; cursorView?.animateTap(x, y); dispatchTap(x, y, 50L); return }
-                "fire", "attack", "e", "f" -> { val x = 0.78f * screenW; val y = 0.66f * screenH; cursorView?.animateTap(x, y, holdMs); dispatchTap(x, y, holdMs.coerceAtMost(500L)); return }
+                "w", "up" -> { annotator.recordSwipe(200f, 760f, 200f, 630f); dispatchSwipe(cx, cy, cx, cy - r, holdMs); return }
+                "s", "down" -> { annotator.recordSwipe(200f, 760f, 200f, 890f); dispatchSwipe(cx, cy, cx, cy + r, holdMs); return }
+                "a", "left" -> { annotator.recordSwipe(200f, 760f, 110f, 760f); dispatchSwipe(cx, cy, cx - r, cy, holdMs); return }
+                "d", "right" -> { annotator.recordSwipe(200f, 760f, 290f, 760f); dispatchSwipe(cx, cy, cx + r, cy, holdMs); return }
+                "space", "jump" -> { annotator.recordTap(840f, 780f); dispatchTap(0.84f * screenW, 0.78f * screenH, 50L); return }
+                "fire", "attack", "e", "f" -> { annotator.recordTap(780f, 660f); dispatchTap(0.78f * screenW, 0.66f * screenH, holdMs.coerceAtMost(500L)); return }
             }
         }
         when (key) {

@@ -1,34 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Material 3 Expressive High-Contrast Tonal Dark Palette -->
-    <color name="md_surface">#090C14</color>
-    <color name="md_surface_container_low">#101522</color>
-    <color name="md_surface_container">#151C2C</color>
-    <color name="md_surface_container_high">#1E273B</color>
-    <color name="md_surface_container_highest">#28334D</color>
-    <color name="md_outline_variant">#2A354E</color>
+    <!-- Restrained native Google Material 3 Dark Palette (one accent, calm neutrals) -->
+    <color name="md_surface">#111318</color>
+    <color name="md_surface_container">#1A1D24</color>
+    <color name="md_surface_container_high">#232730</color>
+    <color name="md_surface_container_highest">#2E333E</color>
+    <color name="md_outline_variant">#303540</color>
 
-    <color name="md_primary">#78DCFF</color>
-    <color name="md_on_primary">#002636</color>
-    <color name="md_primary_container">#0C3D54</color>
-    <color name="md_on_primary_container">#D0F3FF</color>
+    <color name="md_primary">#A8C7FA</color>
+    <color name="md_on_primary">#062E6F</color>
+    <color name="md_primary_container">#1D3557</color>
+    <color name="md_on_primary_container">#D3E3FD</color>
 
-    <color name="md_secondary">#6DF7B5</color>
-    <color name="md_on_secondary">#002E1B</color>
-    <color name="md_secondary_container">#103F2B</color>
-    <color name="md_on_secondary_container">#BDFFDE</color>
+    <color name="md_secondary">#81C995</color>
+    <color name="md_error">#F2B8B5</color>
+    <color name="md_warning">#FDD663</color>
 
-    <color name="md_tertiary">#CDBBFF</color>
-    <color name="md_on_tertiary">#26145B</color>
-    <color name="md_tertiary_container">#36266A</color>
-    <color name="md_on_tertiary_container">#EAE1FF</color>
-
-    <color name="md_warning">#FFD16B</color>
-    <color name="md_warning_container">#402F0A</color>
-    <color name="md_error">#FF8E82</color>
-    <color name="md_on_error">#410E0B</color>
-    <color name="md_error_container">#4C1C19</color>
-
-    <color name="md_on_surface">#F1F5FF</color>
-    <color name="md_on_surface_variant">#9AA9C7</color>
+    <color name="md_on_surface">#E3E6EE</color>
+    <color name="md_on_surface_variant">#9AA0AE</color>
 </resources>

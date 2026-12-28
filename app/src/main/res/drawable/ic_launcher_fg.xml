@@ -1,29 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Safe-zone centered expressive cursor + spark -->
-    <path android:pathData="M36,31 C35,29.5 36.6,28.2 38.2,29.1 L75.5,50.5 C77.3,51.5 76.9,54.1 74.9,54.6 L57.5,59.0 C56.7,59.2 56.0,59.8 55.7,60.6 L50.2,76.8 C49.5,78.8 46.7,78.9 45.8,77.0 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="35"
-                android:startY="28"
-                android:endX="74"
-                android:endY="74">
-                <item android:offset="0" android:color="#8CE5FF" />
-                <item android:offset="0.65" android:color="#48C9FF" />
-                <item android:offset="1" android:color="#6FF7B4" />
-            </gradient>
-        </aapt:attr>
-    </path>
     <path
-        android:fillColor="#76F5B7"
-        android:pathData="M68,61 Q68,68 75,68 Q68,68 68,75 Q68,68 61,68 Q68,68 68,61 Z" />
-    <path
-        android:fillColor="#C7F0FF"
-        android:pathData="M69,32 A3.5,3.5 0 1,0 69,39 A3.5,3.5 0 1,0 69,32 Z" />
+        android:fillColor="#D3E3FD"
+        android:pathData="M39,32 L72,52 L56,56.5 L49,73 Z" />
 </vector>

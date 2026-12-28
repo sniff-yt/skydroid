@@ -1,467 +1,461 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/md_surface"
-    android:clipToPadding="false"
-    android:fillViewport="true">
+    android:orientation="vertical"
+    android:paddingHorizontal="16dp"
+    android:paddingTop="24dp"
+    android:paddingBottom="20dp">
 
+    <!-- Minimal top bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingTop="32dp"
-        android:paddingBottom="28dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="4dp">
 
-        <!-- Hero Expressive Header -->
+        <ImageView
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/ic_skydroid" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:text="SkyDroid"
+            android:textColor="@color/md_on_surface"
+            android:textSize="22sp" />
+
+        <TextView
+            android:id="@+id/tvOverall"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="Setup"
+            android:textColor="@color/md_on_surface_variant"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="20dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
-            <ImageView
-                android:layout_width="60dp"
-                android:layout_height="60dp"
-                android:contentDescription="@string/app_name"
-                android:src="@drawable/ic_skydroid" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-black"
-                    android:letterSpacing="-0.03"
-                    android:text="SkyDroid"
-                    android:textColor="@color/md_on_surface"
-                    android:textSize="32sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="∞ Unlimited · Zero API · Virtual HID"
-                    android:textColor="@color/md_on_surface_variant"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/chipOverall"
-                style="@style/Widget.Material3.Chip.Assist"
+            <!-- Server section -->
+            <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:clickable="false"
-                android:focusable="false"
-                android:text="Setup"
-                android:textColor="@color/md_warning"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                app:chipBackgroundColor="@color/md_warning_container"
-                app:chipCornerRadius="999dp"
-                app:chipStrokeWidth="0dp" />
-        </LinearLayout>
+                android:layout_marginStart="8dp"
+                android:layout_marginBottom="8dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Server"
+                android:textColor="@color/md_primary"
+                android:textSize="12sp" />
 
-        <!-- Expressive Segmented Pill Mode Toggle: App vs Game -->
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/modeGroup"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="24dp"
-            app:checkedButton="@id/btnModeApp"
-            app:selectionRequired="true"
-            app:singleSelection="true">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnModeApp"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:text="App Mode"
-                android:textAllCaps="false"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                app:cornerRadius="999dp"
-                app:icon="@drawable/ic_bolt"
-                app:iconGravity="textStart"
-                app:iconPadding="6dp"
-                app:iconSize="18dp"
-                app:strokeColor="@color/md_outline_variant" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnModeGame"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:text="Game Mode"
-                android:textAllCaps="false"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                app:cornerRadius="999dp"
-                app:icon="@drawable/ic_gamepad"
-                app:iconGravity="textStart"
-                app:iconPadding="6dp"
-                app:iconSize="18dp"
-                app:strokeColor="@color/md_outline_variant" />
-        </com.google.android.material.button.MaterialButtonToggleGroup>
-
-        <!-- Grouped Expressive Status Cards (M3 Expressive List Group Geometry) -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            app:cardBackgroundColor="@color/md_surface_container"
-            app:cardElevation="0dp"
-            app:shapeAppearance="@style/Shape.GroupTop"
-            app:strokeWidth="0dp">
-
-            <LinearLayout
+            <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="16dp">
-
-                <FrameLayout
-                    android:id="@+id/badgeAccess"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:background="@color/md_warning_container">
-
-                    <ImageView
-                        android:id="@+id/iconAccess"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:layout_gravity="center"
-                        android:contentDescription="Accessibility"
-                        android:src="@drawable/ic_access"
-                        app:tint="@color/md_warning" />
-                </FrameLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="14dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="Screen &amp; Virtual HID"
-                        android:textColor="@color/md_on_surface"
-                        android:textSize="15sp" />
-
-                    <TextView
-                        android:id="@+id/tvAccessStatus"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Enable Accessibility"
-                        android:textColor="@color/md_on_surface_variant"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEnableAccess"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="38dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="0dp"
-                    android:paddingHorizontal="16dp"
-                    android:text="Enable"
-                    android:textAllCaps="false"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/md_surface_container_highest"
-                    app:cornerRadius="999dp" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            app:cardBackgroundColor="@color/md_surface_container"
-            app:cardElevation="0dp"
-            app:shapeAppearance="@style/Shape.GroupBottom"
-            app:strokeWidth="0dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.Card"
+                app:strokeWidth="0dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="16dp">
-
-                    <FrameLayout
-                        android:id="@+id/badgeAi"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:background="@color/md_primary_container">
-
-                        <ImageView
-                            android:id="@+id/iconAi"
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="AI Engine"
-                            android:src="@drawable/ic_spark"
-                            app:tint="@color/md_primary" />
-                    </FrameLayout>
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="14dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:fontFamily="sans-serif-medium"
-                            android:text="AI Engine"
-                            android:textColor="@color/md_on_surface"
-                            android:textSize="15sp" />
-
-                        <TextView
-                            android:id="@+id/tvVpsStatus"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Waiting for VPS address"
-                            android:textColor="@color/md_on_surface_variant"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/swHud"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:checked="true"
-                        android:contentDescription="Show virtual keyboard strip" />
-                </LinearLayout>
-
-                <com.google.android.material.progressindicator.LinearProgressIndicator
-                    android:id="@+id/pbAi"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:indeterminate="true"
-                    android:visibility="gone"
-                    app:indicatorColor="@color/md_primary"
-                    app:trackColor="@color/md_surface_container_high"
-                    app:trackThickness="4dp" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- Minimal VPS Auto-Setup Card -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            app:cardBackgroundColor="@color/md_surface_container"
-            app:cardElevation="0dp"
-            app:shapeAppearance="@style/Shape.CardXL"
-            app:strokeWidth="0dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="18dp">
-
-                <com.google.android.material.textfield.TextInputLayout
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:hint="VPS IP, Tailscale IP, or host:port"
-                    app:boxBackgroundColor="@color/md_surface_container_high"
-                    app:boxCornerRadiusBottomEnd="22dp"
-                    app:boxCornerRadiusBottomStart="22dp"
-                    app:boxCornerRadiusTopEnd="22dp"
-                    app:boxCornerRadiusTopStart="22dp"
-                    app:boxStrokeColor="@color/md_primary"
-                    app:boxStrokeWidth="0dp"
-                    app:boxStrokeWidthFocused="1.5dp"
-                    app:hintTextColor="@color/md_primary">
-
-                    <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etVpsUrl"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:inputType="textUri"
-                        android:singleLine="true"
-                        android:textColor="@color/md_on_surface"
-                        android:textSize="15sp" />
-                </com.google.android.material.textfield.TextInputLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnAutoConfig"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="0dp"
-                        android:layout_height="48dp"
-                        android:layout_weight="1"
-                        android:text="Auto Configure AI"
-                        android:textAllCaps="false"
-                        android:textColor="@color/md_on_primary_container"
-                        android:textSize="14sp"
-                        android:textStyle="bold"
-                        app:backgroundTint="@color/md_primary_container"
-                        app:cornerRadius="999dp"
-                        app:icon="@drawable/ic_spark"
-                        app:iconGravity="textStart"
-                        app:iconSize="18dp"
-                        app:iconTint="@color/md_primary" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnToggleAdvanced"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:layout_marginStart="8dp"
-                        android:contentDescription="Advanced settings"
-                        android:insetLeft="0dp"
-                        android:insetTop="0dp"
-                        android:insetRight="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="0dp"
-                        android:padding="0dp"
-                        app:backgroundTint="@color/md_surface_container_high"
-                        app:cornerRadius="999dp"
-                        app:icon="@drawable/ic_tune"
-                        app:iconGravity="textStart"
-                        app:iconPadding="0dp"
-                        app:iconSize="20dp"
-                        app:iconTint="@color/md_on_surface_variant" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/layoutAdvanced"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
                     android:orientation="vertical"
-                    android:visibility="gone">
+                    android:padding="16dp">
 
                     <com.google.android.material.textfield.TextInputLayout
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:hint="Model (auto-selected)"
+                        android:hint="Host:port or URL"
                         app:boxBackgroundColor="@color/md_surface_container_high"
-                        app:boxCornerRadiusBottomEnd="16dp"
-                        app:boxCornerRadiusBottomStart="16dp"
-                        app:boxCornerRadiusTopEnd="16dp"
-                        app:boxCornerRadiusTopStart="16dp"
+                        app:boxCornerRadiusBottomEnd="14dp"
+                        app:boxCornerRadiusBottomStart="14dp"
+                        app:boxCornerRadiusTopEnd="14dp"
+                        app:boxCornerRadiusTopStart="14dp"
+                        app:boxStrokeColor="@color/md_primary"
                         app:boxStrokeWidth="0dp"
                         app:boxStrokeWidthFocused="1.5dp">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/etModel"
+                            android:id="@+id/etVpsUrl"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:inputType="textUri"
                             android:singleLine="true"
                             android:textColor="@color/md_on_surface"
-                            android:textSize="13sp" />
+                            android:textSize="14sp" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <Spinner
-                            android:id="@+id/spSpeed"
+                        <TextView
+                            android:id="@+id/tvVpsStatus"
                             android:layout_width="0dp"
-                            android:layout_height="44dp"
-                            android:layout_weight="1.3"
-                            android:background="@color/md_surface_container_high"
-                            android:paddingHorizontal="10dp" />
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="12dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="Not connected"
+                            android:textColor="@color/md_on_surface_variant"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnAutoConfig"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="18dp"
+                            android:text="Connect"
+                            android:textAllCaps="false"
+                            android:textSize="13sp"
+                            app:backgroundTint="@color/md_primary_container"
+                            app:cornerRadius="999dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/pbAi"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:indeterminate="true"
+                        android:visibility="gone"
+                        app:indicatorColor="@color/md_primary"
+                        app:trackColor="@color/md_surface_container_high"
+                        app:trackThickness="3dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Controls grouped section -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="20dp"
+                android:layout_marginBottom="8dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Controls"
+                android:textColor="@color/md_primary"
+                android:textSize="12sp" />
+
+            <!-- Row 1: Accessibility -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RowTop"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="14dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Accessibility"
+                            android:textColor="@color/md_on_surface"
+                            android:textSize="15sp" />
+
+                        <TextView
+                            android:id="@+id/tvAccessStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Off"
+                            android:textColor="@color/md_on_surface_variant"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnEnableAccess"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="Open"
+                        android:textAllCaps="false"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Row 2: Mode -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RowMid"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Mode"
+                        android:textColor="@color/md_on_surface"
+                        android:textSize="15sp" />
+
+                    <com.google.android.material.button.MaterialButtonToggleGroup
+                        android:id="@+id/modeGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        app:checkedButton="@id/btnModeApp"
+                        app:selectionRequired="true"
+                        app:singleSelection="true">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnModeApp"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="68dp"
+                            android:paddingHorizontal="14dp"
+                            android:text="App"
+                            android:textAllCaps="false"
+                            android:textSize="13sp"
+                            app:strokeColor="@color/md_outline_variant" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnModeGame"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="68dp"
+                            android:paddingHorizontal="14dp"
+                            android:text="Game"
+                            android:textAllCaps="false"
+                            android:textSize="13sp"
+                            app:strokeColor="@color/md_outline_variant" />
+                    </com.google.android.material.button.MaterialButtonToggleGroup>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Row 3: Unlimited steps -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RowMid"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Unlimited steps"
+                                android:textColor="@color/md_on_surface"
+                                android:textSize="15sp" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Virtual mouse and keyboard visible to AI only"
+                                android:textColor="@color/md_on_surface_variant"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/swUnlimited"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true" />
+                    </LinearLayout>
+
+                    <EditText
+                        android:id="@+id/etMaxSteps"
+                        android:layout_width="120dp"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@color/md_surface_container_high"
+                        android:hint="Max steps"
+                        android:inputType="number"
+                        android:paddingHorizontal="12dp"
+                        android:textColor="@color/md_on_surface"
+                        android:textColorHint="@color/md_on_surface_variant"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Row 4: Tuning (collapsed by default) -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RowBottom"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/rowTuning"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="16dp"
+                        android:paddingVertical="14dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Model &amp; tuning"
+                            android:textColor="@color/md_on_surface"
+                            android:textSize="15sp" />
+
+                        <TextView
+                            android:id="@+id/tvTuningArrow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Show"
+                            android:textColor="@color/md_on_surface_variant"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/layoutAdvanced"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="16dp"
+                        android:paddingBottom="16dp"
+                        android:visibility="gone">
 
                         <EditText
-                            android:id="@+id/etThreads"
-                            android:layout_width="72dp"
+                            android:id="@+id/etModel"
+                            android:layout_width="match_parent"
                             android:layout_height="44dp"
-                            android:layout_marginStart="8dp"
                             android:background="@color/md_surface_container_high"
-                            android:gravity="center"
-                            android:hint="Thr"
-                            android:inputType="number"
+                            android:hint="Model name"
+                            android:paddingHorizontal="12dp"
+                            android:singleLine="true"
                             android:textColor="@color/md_on_surface"
                             android:textColorHint="@color/md_on_surface_variant"
                             android:textSize="13sp" />
 
-                        <EditText
-                            android:id="@+id/etMaxSteps"
-                            android:layout_width="76dp"
-                            android:layout_height="44dp"
-                            android:layout_marginStart="8dp"
-                            android:background="@color/md_surface_container_high"
-                            android:gravity="center"
-                            android:hint="∞"
-                            android:inputType="number"
-                            android:textColor="@color/md_on_surface"
-                            android:textColorHint="@color/md_secondary"
-                            android:textSize="13sp" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Spinner
+                                android:id="@+id/spSpeed"
+                                android:layout_width="0dp"
+                                android:layout_height="42dp"
+                                android:layout_weight="1"
+                                android:background="@color/md_surface_container_high"
+                                android:paddingHorizontal="8dp" />
+
+                            <EditText
+                                android:id="@+id/etThreads"
+                                android:layout_width="90dp"
+                                android:layout_height="42dp"
+                                android:layout_marginStart="8dp"
+                                android:background="@color/md_surface_container_high"
+                                android:gravity="center"
+                                android:hint="Threads"
+                                android:inputType="number"
+                                android:textColor="@color/md_on_surface"
+                                android:textColorHint="@color/md_on_surface_variant"
+                                android:textSize="13sp" />
+                        </LinearLayout>
                     </LinearLayout>
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="Steps blank or 0 = ∞ Unlimited · Toggle switch shows WASD strip"
-                        android:textColor="@color/md_on_surface_variant"
-                        android:textSize="11sp" />
                 </LinearLayout>
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </ScrollView>
 
-        <Space
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
+    <!-- Single calm bottom CTA -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnLaunchOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:layout_marginTop="12dp"
+        android:text="Launch bar"
+        android:textAllCaps="false"
+        android:textColor="@color/md_on_primary"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        app:backgroundTint="@color/md_primary"
+        app:cornerRadius="999dp" />
 
-        <!-- Expressive Giant Pill Primary Action -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnLaunchOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:layout_marginTop="24dp"
-            android:letterSpacing="0.01"
-            android:text="Start SkyDroid"
-            android:textAllCaps="false"
-            android:textColor="@color/md_on_primary"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            app:backgroundTint="@color/md_primary"
-            app:cornerRadius="999dp"
-            app:icon="@drawable/ic_play"
-            app:iconGravity="textStart"
-            app:iconSize="22dp"
-            app:iconTint="@color/md_on_primary" />
-
-    </LinearLayout>
-</ScrollView>
+</LinearLayout>
