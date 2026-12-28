@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#080D18"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="SkyDroid"
+            android:textColor="#E9F0FB"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Non-API · Direct 0-Think · Virtual Mouse &amp; Keyboard"
+            android:textColor="#93A6C6"
+            android:textSize="13sp" />
+
+        <!-- Status & Accessibility Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="#101829"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/tvAccessStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Accessibility Service: OFF"
+                android:textColor="#FBBF24"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Enables virtual cursor overlay, native screen capture, taps, swipes &amp; typing with zero MediaProjection popup."
+                android:textColor="#93A6C6"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnEnableAccess"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:backgroundTint="#1E293B"
+                android:text="Enable Accessibility Service"
+                android:textColor="#E9F0FB" />
+        </LinearLayout>
+
+        <!-- VPS Connection Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="#101829"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Debian 13 VPS AI Backend"
+                android:textColor="#38BDF8"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="VPS Ollama URL (no API key)"
+                android:textColor="#93A6C6"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/etVpsUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="#172338"
+                android:hint="http://100.64.0.10:11434"
+                android:inputType="textUri"
+                android:padding="12dp"
+                android:textColor="#E9F0FB"
+                android:textColorHint="#64748B" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Local Non-Thinking Model"
+                android:textColor="#93A6C6"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/etModel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="#172338"
+                android:hint="qwen3-vl:2b-instruct-q4_K_M"
+                android:inputType="text"
+                android:padding="12dp"
+                android:textColor="#E9F0FB"
+                android:textColorHint="#64748B" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Spinner
+                    android:id="@+id/spSpeed"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="#172338"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp" />
+
+                <EditText
+                    android:id="@+id/etMaxSteps"
+                    android:layout_width="96dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="8dp"
+                    android:background="#172338"
+                    android:gravity="center"
+                    android:hint="Steps"
+                    android:inputType="number"
+                    android:textColor="#E9F0FB"
+                    android:textColorHint="#64748B" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnTestVps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:backgroundTint="#1E293B"
+                android:text="Save &amp; Test VPS Connection"
+                android:textColor="#E9F0FB" />
+
+            <TextView
+                android:id="@+id/tvVpsStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Not tested yet"
+                android:textColor="#93A6C6"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Launch Floating Bar -->
+        <Button
+            android:id="@+id/btnLaunchOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#38BDF8"
+            android:text="Launch Floating AI Bar"
+            android:textColor="#04131C"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnQuickRun"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#162238"
+            android:text="Hide Overlay"
+            android:textColor="#93A6C6" />
+
+    </LinearLayout>
+</ScrollView>
