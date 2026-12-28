@@ -136,6 +136,7 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             put("keep_alive", -1)
             put("format", actionSchema)
             put("options", JSONObject().apply {
+                put("num_thread", 2)
                 put("temperature", 0)
                 put("num_predict", 40)
                 put("num_ctx", 1024)

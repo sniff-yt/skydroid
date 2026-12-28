@@ -34,6 +34,7 @@ Environment="OLLAMA_KEEP_ALIVE=-1"
 Environment="OLLAMA_MAX_LOADED_MODELS=1"
 Environment="OLLAMA_NUM_PARALLEL=1"
 Environment="OLLAMA_ORIGINS=*"
+Environment="OMP_NUM_THREADS=2"
 EOF
 
 $SUDO systemctl daemon-reload
@@ -51,7 +52,7 @@ ollama pull "$MODEL"
 # Pre-warm model into RAM with small context so first Android action is faster
 curl -fsS "http://127.0.0.1:11434/api/generate" \
   -H "Content-Type: application/json" \
-  -d "{\"model\":\"${MODEL}\",\"keep_alive\":-1,\"options\":{\"num_ctx\":1024}}" >/dev/null || true
+  -d "{\"model\":\"${MODEL}\",\"keep_alive\":-1,\"options\":{\"num_thread\":2,\"num_ctx\":1024}}" >/dev/null || true
 
 IP="$(hostname -I 2>/dev/null | awk '{print $1}' || echo '<VPS_IP>')"
 echo ""
