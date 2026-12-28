@@ -321,7 +321,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     if (!isActive) break
                     refreshScreenSize()
 
-                    val jpg = captureScreenJpeg(maxWidth = 540, quality = 60)
+                    val jpg = captureScreenJpeg(maxWidth = 448, quality = 50)
                     if (jpg == null) {
                         setStatus("Screenshot failed — retrying…")
                         delay(300)

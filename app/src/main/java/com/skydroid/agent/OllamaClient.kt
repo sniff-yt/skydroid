@@ -33,8 +33,8 @@ class OllamaClient {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
     private val systemPrompt = """
@@ -137,8 +137,8 @@ Act directly. Prefer open to launch apps. Return done immediately once goal is a
             put("format", actionSchema)
             put("options", JSONObject().apply {
                 put("temperature", 0)
-                put("num_predict", 48)
-                put("num_ctx", 2048)
+                put("num_predict", 40)
+                put("num_ctx", 1024)
             })
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", systemPrompt))
