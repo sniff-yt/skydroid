@@ -18,6 +18,9 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
@@ -25,6 +28,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -59,6 +63,13 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         private const val NOTIF_ID = 4201
     }
 
+    private data class ExternalTarget(
+        val windowId: Int,
+        val pkg: String,
+        val root: AccessibilityNodeInfo
+    )
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ollama = OllamaClient()
     private val annotator = AiFrameAnnotator()
@@ -83,31 +94,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private var activeGameMode = false
     private var isExpanded = false
     private var lastScreenshotAt = 0L
-
-    private val appPackages = mapOf(
-        "settings" to "com.android.settings",
-        "chrome" to "com.android.chrome",
-        "browser" to "com.android.chrome",
-        "youtube" to "com.google.android.youtube",
-        "gmail" to "com.google.android.gm",
-        "maps" to "com.google.android.apps.maps",
-        "play store" to "com.android.vending",
-        "playstore" to "com.android.vending",
-        "camera" to "com.android.camera2",
-        "photos" to "com.google.android.apps.photos",
-        "gallery" to "com.google.android.apps.photos",
-        "files" to "com.google.android.documentsui",
-        "calculator" to "com.google.android.calculator",
-        "clock" to "com.google.android.deskclock",
-        "calendar" to "com.google.android.calendar",
-        "messages" to "com.google.android.apps.messaging",
-        "phone" to "com.android.dialer",
-        "whatsapp" to "com.whatsapp",
-        "telegram" to "org.telegram.messenger",
-        "instagram" to "com.instagram.android",
-        "spotify" to "com.spotify.music",
-        "notes" to "com.google.android.keep"
-    )
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -136,6 +122,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    fun isAgentRunning(): Boolean = agentJob?.isActive == true
+
     private fun ensureNotifChannel() {
         val ch = NotificationChannel(
             NOTIF_CHANNEL_ID,
@@ -150,13 +138,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         nm.createNotificationChannel(ch)
     }
 
-    /**
-     * Posts a real Android notification with:
-     * - Android 16 promoted Live Update request flag (for real OS / Origin Island integration where allowed)
-     * - Inline RemoteInput Reply so you can send commands straight from the notification shade
-     * - Instant Stop action while running
-     */
-    private fun updateLiveNotification(text: String, running: Boolean = agentJob?.isActive == true) {
+    private fun updateLiveNotification(text: String, running: Boolean = isAgentRunning()) {
         runCatching {
             val openPi = PendingIntent.getActivity(
                 this,
@@ -165,7 +147,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            val replyIntent = Intent(this, NotificationReplyReceiver::class.java).setAction(NotificationReplyReceiver.ACTION_REPLY)
+            val replyIntent = Intent(this, NotificationReplyReceiver::class.java)
+                .setAction(NotificationReplyReceiver.ACTION_REPLY)
             val replyPi = PendingIntent.getBroadcast(
                 this,
                 1,
@@ -182,7 +165,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             ).addRemoteInput(remoteInput).build()
 
             val extras = Bundle().apply {
-                // Official Android 16 (API 36) Live Updates promotion key — harmless on API 30-35.
                 putBoolean("android.requestPromotedOngoing", true)
             }
 
@@ -221,14 +203,15 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Uses maximumWindowMetrics (Joyride pattern) so coordinates always match physical gesture space. */
     private fun refreshScreenSize() {
-        val bounds = wm.currentWindowMetrics.bounds
+        val bounds = wm.maximumWindowMetrics.bounds
         screenW = bounds.width().coerceAtLeast(1)
         screenH = bounds.height().coerceAtLeast(1)
     }
 
     private fun getIslandTopOffsetPx(): Int {
-        val cutout = wm.currentWindowMetrics.windowInsets.displayCutout
+        val cutout = wm.maximumWindowMetrics.windowInsets.displayCutout
         val bottom = cutout?.boundingRects?.maxOfOrNull { it.bottom } ?: cutout?.safeInsetTop ?: 0
         return if (bottom > 0) bottom + dp(6) else dp(38)
     }
@@ -243,12 +226,13 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         updateModeChip()
     }
 
-    private fun setIslandFocusable(focusable: Boolean) {
+    private fun updateOverlayFlags(focusable: Boolean, keepScreenOn: Boolean = isAgentRunning()) {
         val root = islandRoot ?: return
         val params = islandParams ?: return
-        val baseFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        var nextFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        val nextFlags = if (focusable) baseFlags else baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (!focusable) nextFlags = nextFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (keepScreenOn) nextFlags = nextFlags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         if (params.flags != nextFlags) {
             params.flags = nextFlags
             runCatching { wm.updateViewLayout(root, params) }
@@ -280,7 +264,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 .setInterpolator(OvershootInterpolator(1.06f))
                 .start()
             if (focusInput) {
-                setIslandFocusable(true)
+                updateOverlayFlags(focusable = true)
                 goalEt?.postDelayed({
                     goalEt?.requestFocus()
                     val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -288,7 +272,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 }, 140L)
             }
         } else {
-            setIslandFocusable(false)
+            updateOverlayFlags(focusable = false)
             panel.visibility = View.GONE
             pill.visibility = View.VISIBLE
             pill.scaleX = 0.88f
@@ -307,7 +291,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Sleek matte-charcoal rounded quick bar tucked below the camera cutout. No cheesy border box. */
+    /** Sleek Joyride SkydiveBubble-inspired obsidian pill tucked beneath the camera cutout. */
     fun showOverlay(startExpanded: Boolean = false) {
         activeGameMode = Prefs.isGameMode(this)
         if (islandRoot != null) {
@@ -320,6 +304,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            // Crucial Joyride pattern: hide overlay completely from Accessibility node scanning!
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
 
         val pill = LinearLayout(this).apply {
@@ -328,8 +314,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             setPadding(dp(14), dp(7), dp(14), dp(7))
             elevation = dp(8).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.argb(235, 22, 24, 29))
+                setColor(0xF5111114.toInt())
                 cornerRadius = dp(999).toFloat()
+                setStroke(1, 0x26FFFFFF)
             }
             setOnClickListener { setExpanded(true, focusInput = true) }
         }
@@ -359,8 +346,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             elevation = dp(12).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.argb(245, 22, 24, 29))
+                setColor(0xF5111114.toInt())
                 cornerRadius = dp(28).toFloat()
+                setStroke(1, 0x26FFFFFF)
             }
         }
 
@@ -441,14 +429,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             imeOptions = EditorInfo.IME_ACTION_SEND
             setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2A2E38"))
+                setColor(Color.parseColor("#262A34"))
                 cornerRadius = dp(999).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
             }
             setOnClickListener {
-                setIslandFocusable(true)
+                updateOverlayFlags(focusable = true)
                 requestFocus()
                 postDelayed({
                     val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -478,7 +466,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             stateListAnimator = null
             setPadding(dp(14), dp(4), dp(14), dp(4))
             setOnClickListener {
-                if (agentJob?.isActive == true) {
+                if (isAgentRunning()) {
                     stopAgent("Stopped")
                 } else {
                     submitFromIsland()
@@ -507,7 +495,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = getIslandTopOffsetPx()
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            setFitInsetsTypes(0)
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            setTitle("SkyDroid bar")
         }
 
         wm.addView(root, params)
@@ -532,11 +522,11 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         goalEt?.setText("")
         setExpanded(false)
         ChatStore.add(ChatRole.USER_ISLAND, goal, tag = "Quick Bar")
-        startAgent(goal, fromIsland = true)
+        startAgent(goal, fromIsland = true, goHomeIfInSelf = false)
     }
 
     fun hideOverlay() {
-        islandRoot?.let { runCatching { wm.removeView(it) } }
+        islandRoot?.let { runCatching { wm.removeViewImmediate(it) } }
         islandRoot = null
         islandParams = null
         collapsedPill = null
@@ -569,13 +559,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     Color.parseColor(if (running) "#FF6B6B" else "#4E8DF5")
                 )
                 actionBtn?.setTextColor(Color.WHITE)
+                updateOverlayFlags(focusable = false, keepScreenOn = running)
             }
-            updateLiveNotification(msg, running = running ?: (agentJob?.isActive == true))
+            updateLiveNotification(msg, running = running ?: isAgentRunning())
         }
     }
 
     fun stopAgent(reason: String = "Stopped") {
-        val wasRunning = agentJob?.isActive == true
+        val wasRunning = isAgentRunning()
         agentJob?.cancel()
         agentJob = null
         annotator.reset()
@@ -585,9 +576,49 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun startAgent(goal: String, fromIsland: Boolean = false) {
+    /**
+     * Modeled on fundotinc/joyride's SkydiveWindows.target():
+     * Scans interactive windows on default display and STRICTLY skips SkyDroid itself,
+     * SystemUI overlays, permission dialogs, and package installers.
+     */
+    private fun resolveExternalTarget(): ExternalTarget? {
+        val allWindows = try {
+            windows
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        // Prefer focused external application window first, then active, then highest-layer app window.
+        val sorted = allWindows
+            .filter { it.displayId == Display.DEFAULT_DISPLAY && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedWith(
+                compareByDescending<AccessibilityWindowInfo> { it.isFocused }
+                    .thenByDescending { it.isActive }
+                    .thenByDescending { it.layer }
+            )
+        for (w in sorted) {
+            val root = runCatching { w.root }.getOrNull() ?: continue
+            val pkg = root.packageName?.toString()
+            if (TargetPolicy.isAllowedTargetPackage(pkg, packageName)) {
+                return ExternalTarget(w.id, pkg!!, root)
+            }
+        }
+        // Safe fallback to rootInActiveWindow ONLY if it is NOT SkyDroid itself
+        val fallback = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        val pkg = fallback.packageName?.toString()
+        if (TargetPolicy.isAllowedTargetPackage(pkg, packageName)) {
+            return ExternalTarget(fallback.windowId, pkg!!, fallback)
+        }
+        return null
+    }
+
+    private fun isSelfForeground(): Boolean {
+        val activePkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        return activePkg == packageName
+    }
+
+    fun startAgent(goal: String, fromIsland: Boolean = false, goHomeIfInSelf: Boolean = true) {
         showOverlay(startExpanded = false)
-        setIslandFocusable(false)
+        updateOverlayFlags(focusable = false, keepScreenOn = true)
         agentJob?.cancel()
         annotator.reset()
 
@@ -613,6 +644,17 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
         setStatus("Starting…", running = true)
         agentJob = scope.launch {
+            // Joyride startup pattern: if launched from inside SkyDroid itself, go Home first
+            // so the AI NEVER reads or taps SkyDroid's own UI on Step 1!
+            if (goHomeIfInSelf && isSelfForeground()) {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                var waited = 0
+                while (isActive && isSelfForeground() && waited < 1400) {
+                    delay(120)
+                    waited += 120
+                }
+            }
+
             val history = mutableListOf<String>()
             var lastSig = ""
             var repeats = 0
@@ -621,13 +663,25 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
             try {
                 while (isActive && (maxSteps == 0 || step < maxSteps)) {
-                    step++
                     refreshScreenSize()
 
-                    val activePkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-                    val (uiHints, uiCount) = if (isGame) ("" to 0) else collectUiHints(limit = 22)
+                    // Never target or screenshot SkyDroid itself while the user glances at Chat.
+                    val target = resolveExternalTarget()
+                    if (target == null && isSelfForeground()) {
+                        setStatus("Waiting…", running = true)
+                        delay(450)
+                        continue
+                    }
 
-                    // Ultra-fast hybrid path: on CPU-only VPS, text-only UI tree takes ~0.8s vs ~50s vision!
+                    step++
+                    val activePkg = target?.pkg.orEmpty()
+                    val (uiHints, uiCount) = if (isGame || target == null) {
+                        "" to 0
+                    } else {
+                        collectUiHints(target.root, limit = 24)
+                    }
+
+                    // Hybrid ultra-fast path: text-only UI tree (~1.6–2.5s) vs vision (~47–56s).
                     val useVision = isGame || uiCount < 3 || repeats >= 2
                     var jpg: ByteArray? = null
                     var capMs = 0L
@@ -655,7 +709,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         !isGame && history.lastOrNull()?.startsWith("already_open") == true ->
                             "ALREADY inside $activePkg. Do NOT use open; tap the matching UI element."
                         !isGame && repeats >= 2 ->
-                            "Last action repeated. Try a different coordinate, swipe, or done."
+                            "STUCK: previous action repeated $repeats times. Pick a different UI element, swipe, or back."
                         else -> ""
                     }
 
@@ -670,15 +724,16 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     val sig = "${act.action}:${act.x.toInt()}:${act.y.toInt()}:${act.text}:${act.key}:${act.app}"
                     if (sig == lastSig) repeats++ else { lastSig = sig; repeats = 0 }
 
-                    val summary = executeAction(act, activePkg)
+                    val summary = executeAction(act, activePkg, target?.root)
                     history.add(summary)
                     setStatus("#$step · ${llmMs}ms", running = true)
                     val extra = if (jpg != null) " · cap ${capMs}ms · ${jpg.size / 1024}KB" else ""
+                    val appShort = activePkg.substringAfterLast('.').ifEmpty { "home" }
                     ChatStore.add(
                         ChatRole.ACTION,
                         "$summary\n$rawReply",
                         latencyMs = llmMs,
-                        tag = "Step $step · $modeTag$extra"
+                        tag = "#$step · $modeTag · $appShort$extra"
                     )
 
                     if (!isGame && act.action == "done") {
@@ -687,9 +742,10 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         setStatus("Done · ${llmMs}ms", running = false)
                         return@launch
                     }
-                    if (!isGame && repeats >= 4) {
-                        ChatStore.add(ChatRole.SYSTEM, "Stopped automatically (same action repeated 4x).")
-                        setStatus("Stuck · stopped", running = false)
+                    // Much higher patience (10 identical repeats) so Unlimited runs don't quit early.
+                    if (!isGame && repeats >= 10) {
+                        ChatStore.add(ChatRole.SYSTEM, "Paused: same action repeated 10x with no progress.")
+                        setStatus("Stuck · paused", running = false)
                         return@launch
                     }
                     delay(settleMs)
@@ -706,22 +762,29 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Fast local UI-tree element summary (<3ms). Enables ~0.8s/step App Mode without 50s image eval! */
-    private fun collectUiHints(limit: Int = 22): Pair<String, Int> {
-        val root = rootInActiveWindow ?: return "" to 0
+    private fun collectUiHints(root: AccessibilityNodeInfo, limit: Int = 24): Pair<String, Int> {
         val out = mutableListOf<String>()
         val rect = Rect()
         val q = ArrayDeque<AccessibilityNodeInfo>()
         q.add(root)
-        while (q.isNotEmpty() && out.size < limit) {
+        var visited = 0
+        while (q.isNotEmpty() && out.size < limit && visited < 220) {
             val node = q.removeFirst()
-            val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "").trim()
-            if (label.isNotEmpty() && label.length <= 28 && (node.isClickable || node.isEditable || node.isCheckable)) {
+            visited++
+            val rawText = node.text?.toString()?.trim().orEmpty()
+            val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
+            val label = rawText.ifEmpty { rawDesc }
+            val interactive = node.isClickable || node.isEditable || node.isCheckable
+            if (label.isNotEmpty() && label.length <= 32 && interactive && !node.isPassword) {
                 node.getBoundsInScreen(rect)
                 if (rect.width() > 8 && rect.height() > 8 && rect.centerX() in 0..screenW && rect.centerY() in 0..screenH) {
                     val nx = (rect.centerX() * 1000 / screenW.coerceAtLeast(1))
                     val ny = (rect.centerY() * 1000 / screenH.coerceAtLeast(1))
-                    val kind = if (node.isEditable) "[input]" else ""
+                    val kind = when {
+                        node.isEditable -> "[input]"
+                        node.isCheckable -> if (node.isChecked) "[on]" else "[off]"
+                        else -> ""
+                    }
                     out.add("$label$kind@($nx,$ny)")
                 }
             }
@@ -805,7 +868,11 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         return result
     }
 
-    private suspend fun executeAction(act: AgentAction, activePkg: String): String = when (act.action) {
+    private suspend fun executeAction(
+        act: AgentAction,
+        activePkg: String,
+        targetRoot: AccessibilityNodeInfo?
+    ): String = when (act.action) {
         "tap" -> {
             annotator.recordTap(act.x, act.y)
             val ok = dispatchTap(act.x / 1000f * screenW, act.y / 1000f * screenH, 48L)
@@ -862,22 +929,24 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
         "type" -> {
             annotator.recordKey(act.text.take(10))
-            if (typeTextIntoFocused(act.text)) "type(${act.text.take(14)})" else "no_input_focus"
+            if (typeTextIntoFocused(act.text, targetRoot)) "type(${act.text.take(14)})" else "no_input_focus"
         }
         "key" -> {
             val k = act.key.lowercase().trim()
             annotator.recordKey(k)
-            pressVirtualKey(k, act.ms.coerceIn(120L, 1500L))
+            pressVirtualKey(k, act.ms.coerceIn(120L, 1500L), targetRoot)
             "key($k)"
         }
         "open" -> {
-            val targetPkg = appPackages[act.app.lowercase().trim()]
-            if (targetPkg != null && targetPkg == activePkg) {
-                "already_open(${act.app})"
-            } else {
-                val launched = launchAppByName(act.app)
-                delay(500)
-                if (launched) "open(${act.app})" else "open_FAIL(${act.app})"
+            val targetPkg = resolveAppPackage(act.app)
+            when {
+                targetPkg == null || targetPkg == packageName -> "open_BLOCKED(${act.app})"
+                targetPkg == activePkg -> "already_open(${act.app})"
+                launchPackage(targetPkg) -> {
+                    delay(650)
+                    "open(${act.app})"
+                }
+                else -> "open_FAIL(${act.app})"
             }
         }
         "wait" -> {
@@ -888,80 +957,88 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         else -> "noop(${act.action})"
     }
 
-    private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean =
+    /** Joyride SkydiveGesture pattern: explicit mainHandler + RuntimeException guard. */
+    private suspend fun dispatchGestureSafe(gesture: GestureDescription): Boolean =
         suspendCancellableCoroutine { cont ->
-            val sx = x.coerceIn(1f, (screenW - 2).toFloat())
-            val sy = y.coerceIn(1f, (screenH - 2).toFloat())
-            val p = Path().apply {
-                moveTo(sx, sy)
-                lineTo(sx + 0.5f, sy + 0.5f)
+            val callback = object : GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) {
+                    if (cont.isActive) cont.resume(true)
+                }
+                override fun onCancelled(g: GestureDescription?) {
+                    if (cont.isActive) cont.resume(false)
+                }
             }
-            val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
-            val sent = dispatchGesture(
-                GestureDescription.Builder().addStroke(stroke).build(),
-                object : GestureResultCallback() {
-                    override fun onCompleted(g: GestureDescription?) { if (cont.isActive) cont.resume(true) }
-                    override fun onCancelled(g: GestureDescription?) { if (cont.isActive) cont.resume(false) }
-                },
-                null
-            )
-            if (!sent && cont.isActive) cont.resume(false)
+            val accepted = try {
+                dispatchGesture(gesture, callback, mainHandler)
+            } catch (_: RuntimeException) {
+                false
+            }
+            if (!accepted && cont.isActive) cont.resume(false)
         }
 
-    private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
-        suspendCancellableCoroutine { cont ->
-            val p = Path().apply {
-                moveTo(x1.coerceIn(1f, (screenW - 2).toFloat()), y1.coerceIn(1f, (screenH - 2).toFloat()))
-                lineTo(x2.coerceIn(1f, (screenW - 2).toFloat()), y2.coerceIn(1f, (screenH - 2).toFloat()))
-            }
-            val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
-            val sent = dispatchGesture(
-                GestureDescription.Builder().addStroke(stroke).build(),
-                object : GestureResultCallback() {
-                    override fun onCompleted(g: GestureDescription?) { if (cont.isActive) cont.resume(true) }
-                    override fun onCancelled(g: GestureDescription?) { if (cont.isActive) cont.resume(false) }
-                },
-                null
-            )
-            if (!sent && cont.isActive) cont.resume(false)
+    private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean {
+        val sx = x.coerceIn(1f, (screenW - 2).toFloat())
+        val sy = y.coerceIn(1f, (screenH - 2).toFloat())
+        val p = Path().apply {
+            moveTo(sx, sy)
+            lineTo(sx + 0.5f, sy + 0.5f)
         }
+        val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
+        return dispatchGestureSafe(GestureDescription.Builder().addStroke(stroke).build())
+    }
+
+    private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
+        val p = Path().apply {
+            moveTo(x1.coerceIn(1f, (screenW - 2).toFloat()), y1.coerceIn(1f, (screenH - 2).toFloat()))
+            lineTo(x2.coerceIn(1f, (screenW - 2).toFloat()), y2.coerceIn(1f, (screenH - 2).toFloat()))
+        }
+        val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
+        return dispatchGestureSafe(GestureDescription.Builder().addStroke(stroke).build())
+    }
 
     private suspend fun dispatchDualTouch(
         x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long
-    ): Boolean = suspendCancellableCoroutine { cont ->
+    ): Boolean {
         val p1 = Path().apply { moveTo(x1, y1); lineTo(x1 + 0.5f, y1 + 0.5f) }
         val p2 = Path().apply { moveTo(x2, y2); lineTo(x2 + 0.5f, y2 + 0.5f) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(p1, 0L, durationMs))
             .addStroke(GestureDescription.StrokeDescription(p2, 0L, durationMs))
             .build()
-        val sent = dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(g: GestureDescription?) { if (cont.isActive) cont.resume(true) }
-                override fun onCancelled(g: GestureDescription?) { if (cont.isActive) cont.resume(false) }
-            },
-            null
-        )
-        if (!sent && cont.isActive) cont.resume(false)
+        return dispatchGestureSafe(gesture)
     }
 
-    private fun findEditableNode(): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
+    private fun isSensitiveInput(type: Int): Boolean =
+        when (type and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)) {
+            0x81, 0x91, 0xe1, 0x12 -> true // password / visible / web / numeric password
+            else -> false
+        }
+
+    private fun findEditableNode(targetRoot: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        val root = targetRoot ?: resolveExternalTarget()?.root ?: return null
+        if (root.packageName?.toString() == packageName) return null
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focused != null && focused.isEditable) return focused
+        if (focused != null && focused.refresh() && focused.isEditable &&
+            focused.isEnabled && !focused.isPassword && !isSensitiveInput(focused.inputType)
+        ) {
+            return focused
+        }
         val q = ArrayDeque<AccessibilityNodeInfo>()
         q.add(root)
         while (q.isNotEmpty()) {
             val node = q.removeFirst()
-            if (node.isEditable && node.isVisibleToUser) return node
+            if (node.isEditable && node.isVisibleToUser && node.isEnabled &&
+                !node.isPassword && !isSensitiveInput(node.inputType)
+            ) {
+                return node
+            }
             for (i in 0 until node.childCount) node.getChild(i)?.let { q.add(it) }
         }
         return null
     }
 
-    private fun typeTextIntoFocused(text: String): Boolean {
-        val node = findEditableNode() ?: return false
+    private fun typeTextIntoFocused(text: String, targetRoot: AccessibilityNodeInfo?): Boolean {
+        val node = findEditableNode(targetRoot) ?: return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
@@ -971,7 +1048,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
-    private suspend fun pressVirtualKey(key: String, holdMs: Long) {
+    private suspend fun pressVirtualKey(key: String, holdMs: Long, targetRoot: AccessibilityNodeInfo?) {
         if (activeGameMode) {
             val cx = 0.20f * screenW
             val cy = 0.76f * screenH
@@ -990,9 +1067,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
             "recents", "overview" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
             "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-            "enter", "return" -> findEditableNode()?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            "enter", "return" -> findEditableNode(targetRoot)?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             "backspace" -> {
-                val node = findEditableNode() ?: return
+                val node = findEditableNode(targetRoot) ?: return
                 val cur = node.text?.toString().orEmpty()
                 if (cur.isNotEmpty()) {
                     node.performAction(
@@ -1002,7 +1079,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 }
             }
             "space" -> {
-                val node = findEditableNode() ?: return
+                val node = findEditableNode(targetRoot) ?: return
                 val cur = node.text?.toString().orEmpty()
                 node.performAction(
                     AccessibilityNodeInfo.ACTION_SET_TEXT,
@@ -1012,19 +1089,24 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun launchAppByName(name: String): Boolean {
-        val key = name.lowercase().trim()
-        val pkg = appPackages[key] ?: run {
-            val pm = packageManager
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            pm.queryIntentActivities(intent, 0).firstOrNull {
-                it.loadLabel(pm).toString().lowercase().contains(key) ||
-                    it.activityInfo.packageName.lowercase().contains(key)
-            }?.activityInfo?.packageName
-        } ?: return false
+    private fun resolveAppPackage(name: String): String? {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val installed = runCatching {
+            pm.queryIntentActivities(intent, 0).map {
+                it.loadLabel(pm).toString() to it.activityInfo.packageName
+            }
+        }.getOrDefault(emptyList())
+        return TargetPolicy.matchInstalledPackage(name, installed, packageName)
+    }
+
+    private fun launchPackage(pkg: String): Boolean {
+        if (pkg == packageName) return false
         val launch = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(launch)
-        return true
+        return runCatching {
+            startActivity(launch)
+            true
+        }.getOrDefault(false)
     }
 }

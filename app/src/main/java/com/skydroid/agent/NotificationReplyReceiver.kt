@@ -31,7 +31,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                 if (input.isNotEmpty()) {
                     ChatStore.add(ChatRole.USER_ISLAND, input, tag = "Notification")
                     if (svc != null) {
-                        svc.startAgent(input, fromIsland = true)
+                        svc.startAgent(input, fromIsland = true, goHomeIfInSelf = false)
                     } else {
                         ChatStore.add(ChatRole.ERROR, "Enable Accessibility Service to run \"$input\".")
                     }

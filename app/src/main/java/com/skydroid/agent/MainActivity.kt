@@ -235,8 +235,7 @@ class MainActivity : AppCompatActivity() {
                 selectTab(showChat = false)
                 return@setOnClickListener
             }
-            svc.startAgent("Open Settings", fromIsland = false)
-            moveTaskToBack(true)
+            svc.startAgent("Open Settings", fromIsland = false, goHomeIfInSelf = true)
         }
 
         chipRunMode.setOnClickListener {
@@ -316,8 +315,7 @@ class MainActivity : AppCompatActivity() {
                 ChatStore.add(ChatRole.ERROR, "Turn on Accessibility in Setup first.")
                 return
             }
-            svc.startAgent(text, fromIsland = false)
-            moveTaskToBack(true)
+            svc.startAgent(text, fromIsland = false, goHomeIfInSelf = true)
         } else {
             sendChatPrompt(text)
         }

@@ -1,6 +1,8 @@
 package com.skydroid.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedReader
@@ -48,6 +50,43 @@ class SkyDroidUnitTest {
     @Test(expected = RuntimeException::class)
     fun parseAction_rejectsNonJson() {
         client.parseAction("Sorry, I cannot do that.")
+    }
+
+    @Test
+    fun targetPolicy_neverTargetsOrOpensSelfOrSystemBlockers() {
+        assertFalse(TargetPolicy.isAllowedTargetPackage("com.skydroid.agent"))
+        assertFalse(TargetPolicy.isAllowedTargetPackage("com.android.systemui"))
+        assertFalse(TargetPolicy.isAllowedTargetPackage("com.android.permissioncontroller"))
+        assertFalse(TargetPolicy.isAllowedTargetPackage("com.google.android.packageinstaller"))
+        assertFalse(TargetPolicy.isAllowedTargetPackage(""))
+        assertFalse(TargetPolicy.isAllowedTargetPackage(null))
+
+        assertTrue(TargetPolicy.isAllowedTargetPackage("com.android.settings"))
+        assertTrue(TargetPolicy.isAllowedTargetPackage("com.google.android.youtube"))
+        assertTrue(TargetPolicy.isAllowedTargetPackage("com.bbk.launcher2"))
+
+        val installed = listOf(
+            "SkyDroid" to "com.skydroid.agent",
+            "Settings" to "com.android.settings",
+            "Gallery" to "com.vivo.gallery",
+            "Play Store" to "com.android.vending",
+            "YouTube" to "com.google.android.youtube",
+            "WhatsApp" to "com.whatsapp"
+        )
+        // Must NEVER match SkyDroid itself!
+        assertNull(TargetPolicy.matchInstalledPackage("", installed))
+        assertNull(TargetPolicy.matchInstalledPackage("a", installed))
+        assertNull(TargetPolicy.matchInstalledPackage("app", installed))
+        assertNull(TargetPolicy.matchInstalledPackage("agent", installed))
+        assertNull(TargetPolicy.matchInstalledPackage("skydroid", installed))
+        assertNull(TargetPolicy.matchInstalledPackage("android", installed))
+
+        // Real apps + OEM Vivo Gallery fallback work cleanly!
+        assertEquals("com.android.settings", TargetPolicy.matchInstalledPackage("Settings", installed))
+        assertEquals("com.vivo.gallery", TargetPolicy.matchInstalledPackage("gallery", installed))
+        assertEquals("com.android.vending", TargetPolicy.matchInstalledPackage("play store", installed))
+        assertEquals("com.google.android.youtube", TargetPolicy.matchInstalledPackage("youtube", installed))
+        assertEquals("com.whatsapp", TargetPolicy.matchInstalledPackage("whatsapp", installed))
     }
 
     @Test
