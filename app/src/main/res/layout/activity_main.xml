@@ -6,72 +6,272 @@
     android:background="@color/md_surface"
     android:orientation="vertical"
     android:paddingHorizontal="16dp"
-    android:paddingTop="24dp"
-    android:paddingBottom="20dp">
+    android:paddingTop="18dp"
+    android:paddingBottom="14dp">
 
-    <!-- Minimal top bar -->
+    <!-- Expressive Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="4dp">
+        android:paddingHorizontal="2dp">
 
         <ImageView
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/ic_skydroid" />
 
-        <TextView
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
             android:layout_weight="1"
-            android:fontFamily="sans-serif-medium"
-            android:text="SkyDroid"
-            android:textColor="@color/md_on_surface"
-            android:textSize="22sp" />
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/tvOverall"
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-black"
+                android:letterSpacing="-0.02"
+                android:text="SkyDroid"
+                android:textColor="@color/md_on_surface"
+                android:textSize="24sp" />
+
+            <TextView
+                android:id="@+id/tvSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Setup needed"
+                android:textColor="@color/md_on_surface_variant"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnToggleIsland"
+            style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-medium"
-            android:text="Setup"
-            android:textColor="@color/md_on_surface_variant"
-            android:textSize="13sp" />
+            android:layout_height="42dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="16dp"
+            android:text="Island"
+            android:textAllCaps="false"
+            android:textColor="@color/md_on_primary_container"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/md_primary_container"
+            app:cornerRadius="999dp"
+            app:icon="@drawable/ic_spark"
+            app:iconGravity="textStart"
+            app:iconSize="16dp"
+            app:iconTint="@color/md_primary" />
     </LinearLayout>
 
-    <ScrollView
+    <!-- Expressive Pill Tab Switcher: Chat | Setup -->
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/tabGroup"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_marginTop="14dp"
+        app:checkedButton="@id/btnTabChat"
+        app:selectionRequired="true"
+        app:singleSelection="true">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTabChat"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Chat"
+            android:textAllCaps="false"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:cornerRadius="999dp"
+            app:icon="@drawable/ic_chat"
+            app:iconGravity="textStart"
+            app:iconSize="17dp"
+            app:strokeColor="@color/md_outline_variant" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTabSetup"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Setup"
+            android:textAllCaps="false"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:cornerRadius="999dp"
+            app:icon="@drawable/ic_tune"
+            app:iconGravity="textStart"
+            app:iconSize="17dp"
+            app:strokeColor="@color/md_outline_variant" />
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
+    <!-- TAB 1: LIVE CHAT AREA (syncs with Origin/Dynamic Island) -->
+    <LinearLayout
+        android:id="@+id/panelChat"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="20dp"
+        android:layout_marginTop="12dp"
         android:layout_weight="1"
-        android:fillViewport="true">
+        android:orientation="vertical">
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            app:cardBackgroundColor="@color/md_surface_container_low"
+            app:cardElevation="0dp"
+            app:shapeAppearance="@style/Shape.ExpressiveCard"
+            app:strokeColor="@color/md_outline_variant"
+            app:strokeWidth="1dp">
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvChat"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:padding="10dp" />
+
+                <TextView
+                    android:id="@+id/tvChatEmpty"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:paddingHorizontal="28dp"
+                    android:text="Prompts typed here or in your Origin / Dynamic Island appear live here.\nTap Test AI below to verify speed."
+                    android:textColor="@color/md_on_surface_variant"
+                    android:textSize="13sp" />
+            </FrameLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Quick chips -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipTestAi"
+                style="@style/Widget.Material3.Chip.Assist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Test AI"
+                android:textColor="@color/md_on_secondary_container"
+                android:textSize="12sp"
+                app:chipBackgroundColor="@color/md_secondary_container"
+                app:chipCornerRadius="999dp"
+                app:chipStrokeWidth="0dp" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipRunMode"
+                style="@style/Widget.Material3.Chip.Assist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="Send as: Chat"
+                android:textColor="@color/md_on_primary_container"
+                android:textSize="12sp"
+                app:chipBackgroundColor="@color/md_primary_container"
+                app:chipCornerRadius="999dp"
+                app:chipStrokeWidth="0dp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipClear"
+                style="@style/Widget.Material3.Chip.Assist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Clear"
+                android:textColor="@color/md_on_surface_variant"
+                android:textSize="12sp"
+                app:chipBackgroundColor="@color/md_surface_container_high"
+                app:chipCornerRadius="999dp"
+                app:chipStrokeWidth="0dp" />
+        </LinearLayout>
+
+        <!-- Expressive Composer -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etChatInput"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@color/md_surface_container_high"
+                android:hint="Message AI or run command…"
+                android:imeOptions="actionSend"
+                android:inputType="text"
+                android:paddingHorizontal="16dp"
+                android:singleLine="true"
+                android:textColor="@color/md_on_surface"
+                android:textColorHint="@color/md_on_surface_variant"
+                android:textSize="14sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnChatSend"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_marginStart="8dp"
+                android:contentDescription="Send"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                app:backgroundTint="@color/md_primary"
+                app:cornerRadius="999dp"
+                app:icon="@drawable/ic_send"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="20dp"
+                app:iconTint="@color/md_on_primary" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- TAB 2: SETUP (Expressive Grouped Cards) -->
+    <ScrollView
+        android:id="@+id/panelSetup"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:visibility="gone">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- Server section -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginBottom="8dp"
-                android:fontFamily="sans-serif-medium"
-                android:text="Server"
-                android:textColor="@color/md_primary"
-                android:textSize="12sp" />
-
+            <!-- Server Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.Card"
+                app:shapeAppearance="@style/Shape.ExpressiveCard"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
@@ -80,16 +280,25 @@
                     android:orientation="vertical"
                     android:padding="16dp">
 
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="VPS AI Server"
+                        android:textColor="@color/md_primary"
+                        android:textSize="12sp" />
+
                     <com.google.android.material.textfield.TextInputLayout
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:hint="Host:port or URL"
+                        android:layout_marginTop="8dp"
+                        android:hint="nl-ams05.altare.global:31142"
                         app:boxBackgroundColor="@color/md_surface_container_high"
-                        app:boxCornerRadiusBottomEnd="14dp"
-                        app:boxCornerRadiusBottomStart="14dp"
-                        app:boxCornerRadiusTopEnd="14dp"
-                        app:boxCornerRadiusTopStart="14dp"
+                        app:boxCornerRadiusBottomEnd="18dp"
+                        app:boxCornerRadiusBottomStart="18dp"
+                        app:boxCornerRadiusTopEnd="18dp"
+                        app:boxCornerRadiusTopStart="18dp"
                         app:boxStrokeColor="@color/md_primary"
                         app:boxStrokeWidth="0dp"
                         app:boxStrokeWidthFocused="1.5dp">
@@ -115,10 +324,8 @@
                             android:id="@+id/tvVpsStatus"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginEnd="12dp"
+                            android:layout_marginEnd="10dp"
                             android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="2"
                             android:text="Not connected"
                             android:textColor="@color/md_on_surface_variant"
                             android:textSize="12sp" />
@@ -131,9 +338,9 @@
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:paddingHorizontal="18dp"
-                            android:text="Connect"
+                            android:text="Auto Connect"
                             android:textAllCaps="false"
-                            android:textSize="13sp"
+                            android:textStyle="bold"
                             app:backgroundTint="@color/md_primary_container"
                             app:cornerRadius="999dp" />
                     </LinearLayout>
@@ -147,29 +354,18 @@
                         android:visibility="gone"
                         app:indicatorColor="@color/md_primary"
                         app:trackColor="@color/md_surface_container_high"
-                        app:trackThickness="3dp" />
+                        app:trackThickness="4dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Controls grouped section -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginTop="20dp"
-                android:layout_marginBottom="8dp"
-                android:fontFamily="sans-serif-medium"
-                android:text="Controls"
-                android:textColor="@color/md_primary"
-                android:textSize="12sp" />
-
-            <!-- Row 1: Accessibility -->
+            <!-- Grouped Control Rows -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.RowTop"
+                app:shapeAppearance="@style/Shape.ExpressiveTop"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
@@ -177,8 +373,7 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="14dp">
+                    android:padding="16dp">
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -189,7 +384,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Accessibility"
+                            android:text="Accessibility Service"
                             android:textColor="@color/md_on_surface"
                             android:textSize="15sp" />
 
@@ -197,32 +392,32 @@
                             android:id="@+id/tvAccessStatus"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Off"
+                            android:text="Off (required for Origin Island &amp; control)"
                             android:textColor="@color/md_on_surface_variant"
                             android:textSize="12sp" />
                     </LinearLayout>
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnEnableAccess"
-                        style="@style/Widget.Material3.Button.TextButton"
+                        style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="38dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:text="Open"
                         android:textAllCaps="false"
-                        android:textSize="13sp" />
+                        app:backgroundTint="@color/md_surface_container_highest"
+                        app:cornerRadius="999dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Row 2: Mode -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.RowMid"
+                app:shapeAppearance="@style/Shape.ExpressiveMid"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
@@ -231,7 +426,7 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:paddingVertical="12dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -244,7 +439,7 @@
                     <com.google.android.material.button.MaterialButtonToggleGroup
                         android:id="@+id/modeGroup"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="38dp"
                         app:checkedButton="@id/btnModeApp"
                         app:selectionRequired="true"
                         app:singleSelection="true">
@@ -257,10 +452,9 @@
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="68dp"
-                            android:paddingHorizontal="14dp"
                             android:text="App"
                             android:textAllCaps="false"
-                            android:textSize="13sp"
+                            app:cornerRadius="999dp"
                             app:strokeColor="@color/md_outline_variant" />
 
                         <com.google.android.material.button.MaterialButton
@@ -271,23 +465,21 @@
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="68dp"
-                            android:paddingHorizontal="14dp"
                             android:text="Game"
                             android:textAllCaps="false"
-                            android:textSize="13sp"
+                            app:cornerRadius="999dp"
                             app:strokeColor="@color/md_outline_variant" />
                     </com.google.android.material.button.MaterialButtonToggleGroup>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Row 3: Unlimited steps -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.RowMid"
+                app:shapeAppearance="@style/Shape.ExpressiveMid"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
@@ -295,7 +487,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:paddingVertical="12dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -319,7 +511,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Virtual mouse and keyboard visible to AI only"
+                                android:text="Virtual cursor &amp; keyboard visible to AI only"
                                 android:textColor="@color/md_on_surface_variant"
                                 android:textSize="12sp" />
                         </LinearLayout>
@@ -347,115 +539,72 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Row 4: Tuning (collapsed by default) -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.RowBottom"
+                app:shapeAppearance="@style/Shape.ExpressiveBottom"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical">
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="Tuning"
+                        android:textColor="@color/md_on_surface_variant"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@color/md_surface_container_high"
+                        android:hint="Model name"
+                        android:paddingHorizontal="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/md_on_surface"
+                        android:textColorHint="@color/md_on_surface_variant"
+                        android:textSize="13sp" />
 
                     <LinearLayout
-                        android:id="@+id/rowTuning"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="16dp"
-                        android:paddingVertical="14dp">
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
 
-                        <TextView
+                        <Spinner
+                            android:id="@+id/spSpeed"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="42dp"
                             android:layout_weight="1"
-                            android:text="Model &amp; tuning"
-                            android:textColor="@color/md_on_surface"
-                            android:textSize="15sp" />
-
-                        <TextView
-                            android:id="@+id/tvTuningArrow"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Show"
-                            android:textColor="@color/md_on_surface_variant"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/layoutAdvanced"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingHorizontal="16dp"
-                        android:paddingBottom="16dp"
-                        android:visibility="gone">
+                            android:background="@color/md_surface_container_high"
+                            android:paddingHorizontal="8dp" />
 
                         <EditText
-                            android:id="@+id/etModel"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
+                            android:id="@+id/etThreads"
+                            android:layout_width="90dp"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="8dp"
                             android:background="@color/md_surface_container_high"
-                            android:hint="Model name"
-                            android:paddingHorizontal="12dp"
-                            android:singleLine="true"
+                            android:gravity="center"
+                            android:hint="Threads"
+                            android:inputType="number"
                             android:textColor="@color/md_on_surface"
                             android:textColorHint="@color/md_on_surface_variant"
                             android:textSize="13sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <Spinner
-                                android:id="@+id/spSpeed"
-                                android:layout_width="0dp"
-                                android:layout_height="42dp"
-                                android:layout_weight="1"
-                                android:background="@color/md_surface_container_high"
-                                android:paddingHorizontal="8dp" />
-
-                            <EditText
-                                android:id="@+id/etThreads"
-                                android:layout_width="90dp"
-                                android:layout_height="42dp"
-                                android:layout_marginStart="8dp"
-                                android:background="@color/md_surface_container_high"
-                                android:gravity="center"
-                                android:hint="Threads"
-                                android:inputType="number"
-                                android:textColor="@color/md_on_surface"
-                                android:textColorHint="@color/md_on_surface_variant"
-                                android:textSize="13sp" />
-                        </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
     </ScrollView>
-
-    <!-- Single calm bottom CTA -->
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnLaunchOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="54dp"
-        android:layout_marginTop="12dp"
-        android:text="Launch bar"
-        android:textAllCaps="false"
-        android:textColor="@color/md_on_primary"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        app:backgroundTint="@color/md_primary"
-        app:cornerRadius="999dp" />
 
 </LinearLayout>

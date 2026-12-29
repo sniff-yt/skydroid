@@ -1,6 +1,7 @@
 package com.skydroid.agent
 
 import android.util.Base64
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,10 +35,14 @@ data class AutoConfigResult(
 
 class OllamaClient {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val pool = ConnectionPool(4, 5, TimeUnit.MINUTES)
+
     private val http = OkHttpClient.Builder()
+        .connectionPool(pool)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
                 .header("X-Pinggy-No-Screen", "1")
@@ -63,35 +68,32 @@ class OllamaClient {
         .build()
 
     private val appSystemPrompt = """
-You control an Android phone using a virtual mouse and virtual keyboard shown ONLY in your screenshot (with a 0..1000 coordinate grid: 0,0 top-left, 1000,1000 bottom-right).
-Reply with ONLY ONE compact JSON object. No thinking, no explanation.
-Valid actions:
+Control Android using your AI-only virtual mouse & keyboard shown on the 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).
+NO thinking. Output ONE JSON action:
 {"action":"tap","x":500,"y":500}
 {"action":"double_tap","x":500,"y":500}
-{"action":"rapid_tap","x":500,"y":500,"count":4,"ms":70}
+{"action":"rapid_tap","x":500,"y":500,"count":4,"ms":60}
 {"action":"hold","x":500,"y":500,"ms":700}
-{"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":240}
+{"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":200}
 {"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":400}
 {"action":"type","text":"hello"}
 {"action":"key","key":"back|home|recents|enter|backspace|space"}
 {"action":"open","app":"settings|chrome|youtube|whatsapp|camera|gmail|files|calculator|maps"}
-{"action":"wait","ms":500}
-{"action":"done","note":"done"}
-Prefer "open" to launch apps. Return "done" only when the goal is visibly complete.
+{"action":"wait","ms":400}
+{"action":"done","note":"ok"}
+Use UI coordinates when given. Use open for launching apps.
 """.trimIndent()
 
     private val gameSystemPrompt = """
-You play an Android game in real time using your AI-only virtual mouse pointer and virtual keyboard shown on the 0..1000 screenshot grid.
-Reply with ONLY ONE compact JSON object. No thinking, no explanation. Never return "done" while playing.
-Valid actions:
+Play this Android game in real time using your AI-only virtual mouse & keyboard on the 0..1000 grid.
+NO thinking. Never output done. Output ONE JSON action:
 {"action":"tap","x":820,"y":760}
-{"action":"rapid_tap","x":820,"y":760,"count":5,"ms":60}
-{"action":"hold","x":200,"y":760,"ms":650}
-{"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":180}
+{"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
+{"action":"hold","x":200,"y":760,"ms":600}
+{"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":160}
 {"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":450}
-{"action":"key","key":"w|a|s|d|up|down|left|right|space|fire","ms":450}
-{"action":"wait","ms":200}
-Keep acting toward the goal on every turn.
+{"action":"key","key":"w|a|s|d|up|down|left|right|space|fire","ms":400}
+{"action":"wait","ms":150}
 """.trimIndent()
 
     private fun pickBestModel(models: List<String>, preferred: String): String? {
@@ -148,7 +150,7 @@ Keep acting toward the goal on every turn.
             if (!autoPullIfMissing) {
                 return AutoConfigResult(false, base, preferredModel, pingMs, "No models installed on server")
             }
-            onProgress("Downloading $preferredModel on server…")
+            onProgress("Downloading $preferredModel…")
             try {
                 val pullBody = JSONObject().put("name", preferredModel).put("stream", false)
                 val pullReq = Request.Builder()
@@ -167,14 +169,14 @@ Keep acting toward the goal on every turn.
             }
         }
 
-        onProgress("Loading $chosen…")
+        onProgress("Warming $chosen…")
         val warmOk = runCatching {
             val warmBody = JSONObject().apply {
                 put("model", chosen)
                 put("keep_alive", -1)
                 put("options", JSONObject().apply {
                     put("num_thread", numThreads)
-                    put("num_ctx", 1024)
+                    put("num_ctx", 2048)
                 })
             }
             val warmReq = Request.Builder()
@@ -184,8 +186,51 @@ Keep acting toward the goal on every turn.
             http.newCall(warmReq).execute().use { it.isSuccessful }
         }.getOrDefault(false)
 
-        val msg = "$chosen · ${pingMs} ms" + (if (didPull) " (downloaded)" else if (!warmOk) " (cold)" else "")
+        val msg = "$chosen · ${pingMs}ms" + (if (didPull) " (downloaded)" else if (!warmOk) " (cold)" else "")
         return AutoConfigResult(true, base, chosen, pingMs, msg, didPull)
+    }
+
+    /** Direct fast text-only chat call so users can verify the AI replies instantly in the Chat Area. */
+    fun chat(
+        vpsUrl: String,
+        model: String,
+        numThreads: Int,
+        message: String
+    ): Pair<String, Long> {
+        val base = Prefs.normalizeUrl(vpsUrl)
+        val payload = JSONObject().apply {
+            put("model", model)
+            put("stream", false)
+            put("think", false)
+            put("keep_alive", -1)
+            put("options", JSONObject().apply {
+                put("num_thread", numThreads.coerceIn(1, 32))
+                put("temperature", 0.3)
+                put("num_predict", 160)
+                put("num_ctx", 2048)
+            })
+            put("messages", JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", "You are SkyDroid, a fast, concise Android AI assistant. Answer briefly."))
+                put(JSONObject().put("role", "user").put("content", message))
+            })
+        }
+        val t0 = System.currentTimeMillis()
+        val req = Request.Builder()
+            .url("$base/api/chat")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val dt = System.currentTimeMillis() - t0
+            val bodyStr = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw RuntimeException("HTTP ${resp.code}: ${bodyStr.take(160)}")
+            }
+            val msgObj = JSONObject(bodyStr).optJSONObject("message")
+            val text = msgObj?.optString("content").orEmpty()
+                .ifBlank { msgObj?.optString("thinking").orEmpty() }
+                .trim()
+            return (text.ifBlank { "(empty reply)" }) to dt
+        }
     }
 
     fun nextAction(
@@ -196,22 +241,25 @@ Keep acting toward the goal on every turn.
         goal: String,
         jpegBytes: ByteArray,
         history: List<String>,
+        uiHints: String = "",
         extraNote: String = ""
-    ): Pair<AgentAction, Long> {
+    ): Triple<AgentAction, String, Long> {
         val base = Prefs.normalizeUrl(vpsUrl)
         val imgB64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
 
         val userPrompt = buildString {
             append("GOAL: ").append(goal)
+            if (uiHints.isNotBlank()) {
+                append("\nUI: ").append(uiHints)
+            }
             if (history.isNotEmpty()) {
-                append("\nRECENT: ").append(history.takeLast(if (gameMode) 3 else 4).joinToString(" -> "))
+                append("\nRECENT: ").append(history.takeLast(if (gameMode) 3 else 4).joinToString("->"))
             }
             if (extraNote.isNotBlank()) {
                 append("\nHINT: ").append(extraNote)
             }
         }
 
-        // Use format:"json" instead of heavy optional-field JSON schema to avoid GBNF truncation/stalls on llama.cpp
         val payload = JSONObject().apply {
             put("model", model)
             put("stream", false)
@@ -221,8 +269,8 @@ Keep acting toward the goal on every turn.
             put("options", JSONObject().apply {
                 put("num_thread", numThreads.coerceIn(1, 32))
                 put("temperature", 0)
-                put("num_predict", 64)
-                put("num_ctx", 1024)
+                put("num_predict", 56)
+                put("num_ctx", 2048)
             })
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", if (gameMode) gameSystemPrompt else appSystemPrompt))
@@ -244,16 +292,15 @@ Keep acting toward the goal on every turn.
             val dt = System.currentTimeMillis() - t0
             val bodyStr = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw RuntimeException("HTTP ${resp.code}: ${bodyStr.take(120)}")
+                throw RuntimeException("HTTP ${resp.code}: ${bodyStr.take(140)}")
             }
-            val raw = JSONObject(bodyStr)
-                .optJSONObject("message")
-                ?.optString("content")
-                .orEmpty()
+            val msgObj = JSONObject(bodyStr).optJSONObject("message")
+            val raw = msgObj?.optString("content").orEmpty()
+                .ifBlank { msgObj?.optString("thinking").orEmpty() }
             if (raw.isBlank()) {
-                throw RuntimeException("Empty model output")
+                throw RuntimeException("Empty model reply (try qwen3-vl:2b-instruct-q4_K_M)")
             }
-            return parseAction(raw) to dt
+            return Triple(parseAction(raw), raw.take(140), dt)
         }
     }
 
@@ -271,7 +318,7 @@ Keep acting toward the goal on every turn.
         cleaned = cleaned.replace(Regex("(?i)^```(?:json)?\\s*|\\s*```$"), "").trim()
         val jsonStr = if (cleaned.startsWith("{")) cleaned else {
             Regex("\\{[^{}]*\\}").find(cleaned)?.value
-                ?: throw RuntimeException("Non-JSON: ${raw.take(80)}")
+                ?: throw RuntimeException("Non-JSON: ${raw.take(90)}")
         }
         val o = JSONObject(jsonStr)
         val actName = o.optString("action", o.optString("cmd", "wait")).lowercase().trim()
