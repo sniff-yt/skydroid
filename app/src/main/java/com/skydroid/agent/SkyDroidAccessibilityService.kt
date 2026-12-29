@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Display
@@ -569,6 +570,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val wasRunning = isAgentRunning()
         agentJob?.cancel()
         agentJob = null
+        releaseWakeLock()
         annotator.reset()
         setStatus(reason, running = false)
         if (wasRunning) {
@@ -616,11 +618,34 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         return activePkg == packageName
     }
 
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var screenshotGapMs = 1150L
+
+    private fun acquireWakeLock() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SkyDroid::AgentLoop").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            wakeLock?.acquire(10 * 60 * 1000L)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+    }
+
     fun startAgent(goal: String, fromIsland: Boolean = false, goHomeIfInSelf: Boolean = true) {
         showOverlay(startExpanded = false)
         updateOverlayFlags(focusable = false, keepScreenOn = true)
+        acquireWakeLock()
         agentJob?.cancel()
         annotator.reset()
+        screenshotGapMs = 1150L
 
         if (!fromIsland) {
             ChatStore.add(ChatRole.USER_APP, goal, tag = if (activeGameMode) "Game" else "App")
@@ -629,11 +654,13 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val vpsUrl = Prefs.getVpsUrl(this)
         if (vpsUrl.isEmpty()) {
             ChatStore.add(ChatRole.ERROR, "No server URL configured. Open Setup and tap Connect.")
+            releaseWakeLock()
             setStatus("Set server", running = false, isError = true)
             return
         }
 
         val model = Prefs.getModel(this)
+        val modelHasVision = KeylessModels.supportsVision(model)
         val threads = Prefs.getThreads(this)
         val speed = Prefs.getSpeed(this)
         val maxSteps = Prefs.getMaxSteps(this)
@@ -642,27 +669,35 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val maxSide = if (isGame) 416 else 512
         val capQ = if (isGame) 50 else 58
 
+        if (isGame && !modelHasVision) {
+            ChatStore.add(ChatRole.SYSTEM, "Note: $model is text-only; pick a Vision model (e.g. qwen3.5:0.8b) for games.")
+        }
+
         setStatus("Starting…", running = true)
         agentJob = scope.launch {
-            // Joyride startup pattern: if launched from inside SkyDroid itself, go Home first
-            // so the AI NEVER reads or taps SkyDroid's own UI on Step 1!
-            if (goHomeIfInSelf && isSelfForeground()) {
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                var waited = 0
-                while (isActive && isSelfForeground() && waited < 1400) {
-                    delay(120)
-                    waited += 120
-                }
-            }
-
-            val history = mutableListOf<String>()
-            var lastSig = ""
-            var repeats = 0
-            var step = 0
-            var capFailures = 0
-
             try {
+                // Joyride startup pattern: if launched from inside SkyDroid itself, go Home first
+                // so the AI NEVER reads or taps SkyDroid's own UI on Step 1!
+                if (goHomeIfInSelf && isSelfForeground()) {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    var waited = 0
+                    while (isActive && isSelfForeground() && waited < 1400) {
+                        delay(120)
+                        waited += 120
+                    }
+                }
+
+                val history = mutableListOf<String>()
+                var lastSig = ""
+                var repeats = 0
+                var step = 0
+                var capFailures = 0
+                var consecutiveErrors = 0
+                var badFormatHint = ""
+
                 while (isActive && (maxSteps == 0 || step < maxSteps)) {
+                    // Keep Vivo OriginOS / Android Doze from killing long-running sessions.
+                    acquireWakeLock()
                     refreshScreenSize()
 
                     // Never target or screenshot SkyDroid itself while the user glances at Chat.
@@ -681,8 +716,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         collectUiHints(target.root, limit = 24)
                     }
 
-                    // Hybrid ultra-fast path: text-only UI tree (~1.6–2.5s) vs vision (~47–56s).
-                    val useVision = isGame || uiCount < 3 || repeats >= 2
+                    // Never send images to a text-only model; otherwise hybrid Fast-UI (~1.6–2.5s) vs Vision (~47s).
+                    val useVision = modelHasVision && (isGame || uiCount < 3 || repeats >= 2)
                     var jpg: ByteArray? = null
                     var capMs = 0L
 
@@ -692,34 +727,78 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         capMs = System.currentTimeMillis() - tCap
                         if (bytes == null) {
                             capFailures++
-                            setStatus(errMsg, isError = true)
-                            ChatStore.add(ChatRole.ERROR, "Screenshot failed ($capFailures/6): $errMsg")
-                            if (capFailures >= 6) {
-                                setStatus("Cap fail", running = false, isError = true)
+                            if (errMsg == "Rate limit") {
+                                screenshotGapMs = (screenshotGapMs + 350L).coerceAtMost(2600L)
+                            }
+                            if (capFailures == 1 || capFailures % 3 == 0) {
+                                ChatStore.add(ChatRole.ERROR, "Capture retry ($capFailures): $errMsg")
+                            }
+                            setStatus("Cap retry $capFailures", isError = true)
+                            // In Game Mode, NEVER kill the session on transient capture errors!
+                            if (!isGame && capFailures >= 10) {
+                                setStatus("Cap paused", running = false, isError = true)
+                                ChatStore.add(ChatRole.SYSTEM, "Paused after 10 capture failures ($errMsg).")
                                 return@launch
                             }
-                            delay(500)
+                            delay(if (errMsg == "Rate limit") 900L else 600L)
                             continue
                         }
                         capFailures = 0
                         jpg = bytes
                     }
 
+                    val lastSummary = history.lastOrNull().orEmpty()
                     val note = when {
-                        !isGame && history.lastOrNull()?.startsWith("already_open") == true ->
+                        badFormatHint.isNotEmpty() -> badFormatHint
+                        !isGame && lastSummary.startsWith("already_open") ->
                             "ALREADY inside $activePkg. Do NOT use open; tap the matching UI element."
+                        !isGame && lastSummary.contains("FAIL") ->
+                            "Previous action failed ($lastSummary). Try another coordinate, swipe, or back."
                         !isGame && repeats >= 2 ->
                             "STUCK: previous action repeated $repeats times. Pick a different UI element, swipe, or back."
                         else -> ""
                     }
+                    badFormatHint = ""
 
                     val modeTag = if (useVision) "Vision" else "Fast UI"
                     setStatus(if (maxSteps == 0) "#$step · $modeTag" else "$step/$maxSteps · $modeTag")
 
-                    val (act, rawReply, llmMs) = withContext(Dispatchers.IO) {
-                        ollama.nextAction(vpsUrl, model, threads, isGame, goal, jpg, history, uiHints, note, activePkg)
+                    val (act, rawReply, llmMs) = try {
+                        withContext(Dispatchers.IO) {
+                            ollama.nextAction(vpsUrl, model, threads, isGame, goal, jpg, history, uiHints, note, activePkg)
+                        }
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        consecutiveErrors++
+                        val err = e.message ?: "Request failed"
+                        if (err.startsWith("Non-JSON") || err.startsWith("Empty model")) {
+                            badFormatHint = "Reply ONLY with one valid JSON object like {\"action\":\"tap\",\"x\":500,\"y\":500}."
+                        }
+                        ChatStore.add(ChatRole.ERROR, "Step #$step retry ($consecutiveErrors): $err")
+                        setStatus("Retry #$consecutiveErrors", running = true, isError = true)
+                        // Resilience fix: NEVER stop Game or Normal mode on a single timeout / 500 / bad JSON!
+                        if (!isGame && consecutiveErrors >= 8) {
+                            ChatStore.add(ChatRole.SYSTEM, "Paused after 8 consecutive errors.")
+                            setStatus("Paused · error", running = false, isError = true)
+                            return@launch
+                        }
+                        delay(if (consecutiveErrors < 3) 900L else 2200L)
+                        continue
                     }
+
+                    consecutiveErrors = 0
                     if (!isActive) break
+
+                    // Ignore premature "done" right after a failed step so small models retry cleanly.
+                    if (!isGame && act.action == "done" &&
+                        (lastSummary.contains("FAIL") || lastSummary.startsWith("open_BLOCKED") || lastSummary == "no_input_focus")
+                    ) {
+                        badFormatHint = "Task not done yet because $lastSummary. Fix it first."
+                        ChatStore.add(ChatRole.SYSTEM, "Ignored premature done after $lastSummary — retrying.")
+                        delay(settleMs)
+                        continue
+                    }
 
                     val sig = "${act.action}:${act.x.toInt()}:${act.y.toInt()}:${act.text}:${act.key}:${act.app}"
                     if (sig == lastSig) repeats++ else { lastSig = sig; repeats = 0 }
@@ -742,9 +821,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         setStatus("Done · ${llmMs}ms", running = false)
                         return@launch
                     }
-                    // Much higher patience (10 identical repeats) so Unlimited runs don't quit early.
-                    if (!isGame && repeats >= 10) {
-                        ChatStore.add(ChatRole.SYSTEM, "Paused: same action repeated 10x with no progress.")
+                    if (!isGame && repeats >= 12) {
+                        ChatStore.add(ChatRole.SYSTEM, "Paused: same action repeated 12x with no progress.")
                         setStatus("Stuck · paused", running = false)
                         return@launch
                     }
@@ -754,10 +832,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 setStatus("Done ($step)", running = false)
             } catch (_: kotlinx.coroutines.CancellationException) {
                 // Cancelled cleanly
-            } catch (e: Exception) {
-                val msg = e.message ?: "Unknown error"
-                ChatStore.add(ChatRole.ERROR, msg)
-                setStatus("Error", running = false, isError = true)
+            } finally {
+                releaseWakeLock()
             }
         }
     }
@@ -801,8 +877,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         gameMode: Boolean
     ): Pair<ByteArray?, String> {
         val elapsed = System.currentTimeMillis() - lastScreenshotAt
-        if (elapsed < 1050L) {
-            delay(1050L - elapsed)
+        if (elapsed < screenshotGapMs) {
+            delay(screenshotGapMs - elapsed)
         }
         islandRoot?.visibility = View.INVISIBLE
         delay(25L)

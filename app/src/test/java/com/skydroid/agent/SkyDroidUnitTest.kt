@@ -95,6 +95,24 @@ class SkyDroidUnitTest {
     }
 
     @Test
+    fun keylessModels_hasTenUniqueEntriesAndCorrectVisionFlags() {
+        assertEquals(10, KeylessModels.ALL.size)
+        assertEquals(10, KeylessModels.ALL.map { it.id }.toSet().size)
+        assertTrue(KeylessModels.supportsVision("qwen3-vl:2b-instruct-q4_K_M"))
+        assertTrue(KeylessModels.supportsVision("qwen3.5:0.8b"))
+        assertTrue(KeylessModels.supportsVision("moondream:latest"))
+        assertTrue(KeylessModels.supportsVision("glm-ocr:latest"))
+        assertFalse(KeylessModels.supportsVision("lfm3:1.7b"))
+        assertFalse(KeylessModels.supportsVision("gemma3:1b"))
+        assertFalse(KeylessModels.supportsVision("llama3.2:1b"))
+        assertFalse(KeylessModels.supportsVision("llama3.2:3b"))
+        assertFalse(KeylessModels.supportsVision("qwen3:1.7b"))
+        assertFalse(KeylessModels.supportsVision("phi4-mini:latest"))
+        // Custom vision tags still default cleanly
+        assertTrue(KeylessModels.supportsVision("qwen3-vl:4b"))
+    }
+
+    @Test
     fun mockRetry_recoversFromTransient500() {
         val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
         val calls = AtomicInteger(0)

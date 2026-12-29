@@ -11,6 +11,7 @@ import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -70,12 +71,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swUnlimited: MaterialSwitch
     private lateinit var etVpsUrl: EditText
     private lateinit var etModel: EditText
+    private lateinit var spKeylessModel: Spinner
+    private lateinit var tvModelNote: TextView
+    private lateinit var btnPullModel: MaterialButton
     private lateinit var etThreads: EditText
     private lateinit var etMaxSteps: EditText
     private lateinit var spSpeed: Spinner
 
     private val speeds = listOf("fast", "balanced", "deliberate")
     private val speedLabels = listOf("Fast", "Balanced", "Deliberate")
+    private var modelSpinnerReady = false
     private var aiReady = false
     private var autoCheckedOnce = false
     private var sendAsAgent = false
@@ -140,6 +145,9 @@ class MainActivity : AppCompatActivity() {
         swUnlimited = findViewById(R.id.swUnlimited)
         etVpsUrl = findViewById(R.id.etVpsUrl)
         etModel = findViewById(R.id.etModel)
+        spKeylessModel = findViewById(R.id.spKeylessModel)
+        tvModelNote = findViewById(R.id.tvModelNote)
+        btnPullModel = findViewById(R.id.btnPullModel)
         etThreads = findViewById(R.id.etThreads)
         etMaxSteps = findViewById(R.id.etMaxSteps)
         spSpeed = findViewById(R.id.spSpeed)
@@ -148,8 +156,44 @@ class MainActivity : AppCompatActivity() {
         rvChat.adapter = chatAdapter
 
         spSpeed.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, speedLabels)
+        val savedModel = Prefs.getModel(this)
+        spKeylessModel.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            KeylessModels.ALL.map { it.displayName() }
+        )
+        val initialIdx = KeylessModels.ALL.indexOfFirst { it.id.equals(savedModel, ignoreCase = true) }
+        if (initialIdx >= 0) {
+            spKeylessModel.setSelection(initialIdx)
+            tvModelNote.text = KeylessModels.ALL[initialIdx].note
+        } else {
+            tvModelNote.text = "Custom tag · $savedModel"
+        }
+        spKeylessModel.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!modelSpinnerReady) {
+                    modelSpinnerReady = true
+                    return
+                }
+                val chosen = KeylessModels.ALL[pos]
+                etModel.setText(chosen.id)
+                tvModelNote.text = if (!chosen.supportsVision && Prefs.isGameMode(this@MainActivity)) {
+                    "${chosen.note} (text-only: best for App mode)"
+                } else {
+                    chosen.note
+                }
+                saveFields()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        btnPullModel.setOnClickListener {
+            pulse(it)
+            saveFields()
+            runAutoConfigure(autoPull = true, exactPreferred = true)
+        }
+
         etVpsUrl.setText(Prefs.getVpsUrl(this))
-        etModel.setText(Prefs.getModel(this))
+        etModel.setText(savedModel)
         etThreads.setText(Prefs.getThreads(this).toString())
         spSpeed.setSelection(speeds.indexOf(Prefs.getSpeed(this)).coerceAtLeast(0))
 
@@ -410,7 +454,7 @@ class MainActivity : AppCompatActivity() {
         etVpsUrl.setText(Prefs.getVpsUrl(this))
     }
 
-    private fun runAutoConfigure(autoPull: Boolean) {
+    private fun runAutoConfigure(autoPull: Boolean, exactPreferred: Boolean = false) {
         val rawUrl = etVpsUrl.text?.toString().orEmpty().ifBlank { Prefs.getVpsUrl(this) }
         val preferred = etModel.text?.toString()?.trim().orEmpty().ifEmpty { Prefs.DEFAULT_MODEL }
         val threads = etThreads.text?.toString()?.toIntOrNull() ?: Prefs.DEFAULT_THREADS
@@ -422,16 +466,18 @@ class MainActivity : AppCompatActivity() {
 
         pbAi.visibility = View.VISIBLE
         btnAutoConfig.isEnabled = false
-        tvVpsStatus.text = "Connecting…"
+        btnPullModel.isEnabled = false
+        tvVpsStatus.text = if (exactPreferred) "Checking $preferred…" else "Connecting…"
 
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                ollama.autoConfigure(rawUrl, preferred, threads, autoPull) { step ->
+                ollama.autoConfigure(rawUrl, preferred, threads, autoPull, exactPreferred) { step ->
                     scope.launch { tvVpsStatus.text = step }
                 }
             }
             pbAi.visibility = View.GONE
             btnAutoConfig.isEnabled = true
+            btnPullModel.isEnabled = true
             aiReady = res.ok
 
             if (res.ok) {

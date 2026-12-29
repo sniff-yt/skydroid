@@ -146,6 +146,7 @@ NO thinking. Never output done. Output ONE JSON action:
         preferredModel: String = Prefs.DEFAULT_MODEL,
         numThreads: Int = Prefs.DEFAULT_THREADS,
         autoPullIfMissing: Boolean = true,
+        exactPreferred: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): AutoConfigResult {
         val base = Prefs.normalizeUrl(rawUrl)
@@ -177,11 +178,15 @@ NO thinking. Never output done. Output ONE JSON action:
             return AutoConfigResult(false, base, preferredModel, System.currentTimeMillis() - t0, e.message ?: "Connection failed")
         }
 
-        var chosen = pickBestModel(installed, preferredModel)
+        var chosen = if (exactPreferred) {
+            installed.firstOrNull { it.equals(preferredModel, ignoreCase = true) }
+        } else {
+            pickBestModel(installed, preferredModel)
+        }
         var didPull = false
         if (chosen == null) {
             if (!autoPullIfMissing) {
-                return AutoConfigResult(false, base, preferredModel, pingMs, "No models installed on server")
+                return AutoConfigResult(false, base, preferredModel, pingMs, if (exactPreferred) "Tap Pull & Use to download $preferredModel" else "No models installed on server")
             }
             onProgress("Downloading $preferredModel…")
             try {
