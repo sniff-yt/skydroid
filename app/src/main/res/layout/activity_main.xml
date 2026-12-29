@@ -57,7 +57,9 @@
                     android:id="@+id/tvSubtitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Setup needed"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:text="Ready"
                     android:textColor="@color/md_on_surface_variant"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -67,7 +69,7 @@
             android:id="@+id/btnToggleIsland"
             style="@style/Widget.Material3.Button"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="42dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
@@ -83,7 +85,7 @@
             app:elevation="0dp" />
     </LinearLayout>
 
-    <!-- Custom Pill Segmented Switcher (100% reliable hit targets + rounded corners) -->
+    <!-- 3-Tab Pill Switcher: Chat | Models | Setup -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="48dp"
@@ -101,10 +103,22 @@
             android:clickable="true"
             android:focusable="true"
             android:fontFamily="sans-serif-medium"
-            android:foreground="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
             android:text="Chat"
             android:textColor="@color/md_on_primary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/btnTabModels"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="Models"
+            android:textColor="@color/md_on_surface_variant"
             android:textSize="14sp" />
 
         <TextView
@@ -115,7 +129,6 @@
             android:clickable="true"
             android:focusable="true"
             android:fontFamily="sans-serif-medium"
-            android:foreground="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
             android:text="Setup"
             android:textColor="@color/md_on_surface_variant"
@@ -170,11 +183,12 @@
                         android:textSize="17sp" />
 
                     <TextView
+                        android:id="@+id/tvEmptyProvider"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:gravity="center"
-                        android:text="Send a message here, from the notification reply, or from the quick bar."
+                        android:text="Works immediately with Keyless Cloud or switch anytime in Models."
                         android:textColor="@color/md_on_surface_variant"
                         android:textSize="13sp" />
 
@@ -188,11 +202,11 @@
                             android:id="@+id/chipTestAi"
                             style="@style/Widget.Material3.Button"
                             android:layout_width="wrap_content"
-                            android:layout_height="38dp"
+                            android:layout_height="40dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
-                            android:paddingHorizontal="16dp"
+                            android:paddingHorizontal="18dp"
                             android:stateListAnimator="@null"
                             android:text="Ping AI"
                             android:textAllCaps="false"
@@ -206,12 +220,12 @@
                             android:id="@+id/chipDemoSettings"
                             style="@style/Widget.Material3.Button"
                             android:layout_width="wrap_content"
-                            android:layout_height="38dp"
+                            android:layout_height="40dp"
                             android:layout_marginStart="8dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
-                            android:paddingHorizontal="16dp"
+                            android:paddingHorizontal="18dp"
                             android:stateListAnimator="@null"
                             android:text="Open Settings"
                             android:textAllCaps="false"
@@ -225,7 +239,6 @@
             </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Minimal Mode & Clear Bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -237,7 +250,7 @@
             <TextView
                 android:id="@+id/chipRunMode"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="36dp"
                 android:background="@drawable/bg_pill_track"
                 android:clickable="true"
                 android:focusable="true"
@@ -251,7 +264,7 @@
             <TextView
                 android:id="@+id/chipQuickTest"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="36dp"
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_pill_track"
                 android:clickable="true"
@@ -271,7 +284,7 @@
             <TextView
                 android:id="@+id/chipClear"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="36dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
@@ -281,10 +294,9 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Single Cohesive Rounded Pill Composer -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="56dp"
             android:layout_marginTop="8dp"
             android:background="@drawable/bg_pill_track"
             android:gravity="center_vertical"
@@ -309,8 +321,8 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnChatSend"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
                 android:contentDescription="Send"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
@@ -330,7 +342,545 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- TAB 2: SETUP -->
+    <!-- TAB 2: MODEL PROVIDERS PAGE -->
+    <ScrollView
+        android:id="@+id/panelModels"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingBottom="20dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- Active Provider Summary Pill -->
+            <TextView
+                android:id="@+id/tvActiveProviderPill"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_track"
+                android:fontFamily="sans-serif-medium"
+                android:paddingHorizontal="18dp"
+                android:paddingVertical="12dp"
+                android:text="Active: Keyless Cloud"
+                android:textColor="@color/md_secondary"
+                android:textSize="13sp" />
+
+            <!-- PROVIDER 1: KEYLESS CLOUD (10 verified non-local, non-VPS models) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardKeyless"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RoundCard"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-medium"
+                                android:text="Keyless Cloud (10 models)"
+                                android:textColor="@color/md_on_surface"
+                                android:textSize="16sp" />
+
+                            <TextView
+                                android:id="@+id/tvKeylessNote"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="No VPS · No API key · LLM7, Kilo &amp; Pollinations"
+                                android:textColor="@color/md_on_surface_variant"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/badgeKeyless"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Active"
+                            android:textColor="@color/md_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <Spinner
+                        android:id="@+id/spKeylessCloud"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_spinner_round"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="34dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnUseKeyless"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:stateListAnimator="@null"
+                            android:text="Use Keyless Cloud"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_on_primary"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/md_primary"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTestKeyless"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="18dp"
+                            android:stateListAnimator="@null"
+                            android:text="Test"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_on_surface"
+                            app:backgroundTint="@color/md_surface_container_highest"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- PROVIDER 2: KILO API -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardKilo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RoundCard"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-medium"
+                                android:text="Kilo API"
+                                android:textColor="@color/md_on_surface"
+                                android:textSize="16sp" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Free without key · Optional key for 480+ models"
+                                android:textColor="@color/md_on_surface_variant"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/badgeKilo"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Active"
+                            android:textColor="@color/md_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <Spinner
+                        android:id="@+id/spKiloModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_spinner_round"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="34dp" />
+
+                    <EditText
+                        android:id="@+id/etKiloKey"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_input_round"
+                        android:hint="Optional Kilo API key (leave blank for free)"
+                        android:inputType="textPassword"
+                        android:paddingHorizontal="16dp"
+                        android:singleLine="true"
+                        android:textColor="@color/md_on_surface"
+                        android:textColorHint="@color/md_on_surface_variant"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnUseKilo"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:stateListAnimator="@null"
+                            android:text="Use Kilo API"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_on_primary"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/md_primary"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTestKilo"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="18dp"
+                            android:stateListAnimator="@null"
+                            android:text="Test"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_on_surface"
+                            app:backgroundTint="@color/md_surface_container_highest"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- PROVIDER 3: LOCAL PHONE AI (ON-DEVICE, NOT VPS!) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardPhone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RoundCard"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-medium"
+                                android:text="Local AI (On-Phone)"
+                                android:textColor="@color/md_on_surface"
+                                android:textSize="16sp" />
+
+                            <TextView
+                                android:id="@+id/tvPhoneStatus"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Runs directly on your phone · Offline · No VPS"
+                                android:textColor="@color/md_on_surface_variant"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/badgePhone"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Active"
+                            android:textColor="@color/md_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <Spinner
+                        android:id="@+id/spPhoneModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_spinner_round"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="34dp" />
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/pbPhoneDownload"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:max="100"
+                        android:progress="0"
+                        android:visibility="gone"
+                        app:indicatorColor="@color/md_secondary"
+                        app:trackColor="@color/md_surface_container_highest"
+                        app:trackCornerRadius="999dp"
+                        app:trackThickness="5dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPhoneAction"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:stateListAnimator="@null"
+                            android:text="Download"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_on_primary"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/md_primary"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPhoneDelete"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="16dp"
+                            android:stateListAnimator="@null"
+                            android:text="Delete"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_error"
+                            android:visibility="gone"
+                            app:backgroundTint="@color/md_error_container"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- PROVIDER 4: OLLAMA VPS (SELF-HOSTED) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardOllama"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                app:cardBackgroundColor="@color/md_surface_container"
+                app:cardElevation="0dp"
+                app:shapeAppearance="@style/Shape.RoundCard"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-medium"
+                                android:text="Ollama VPS (Self-Hosted)"
+                                android:textColor="@color/md_on_surface"
+                                android:textSize="16sp" />
+
+                            <TextView
+                                android:id="@+id/tvVpsStatus"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Optional · connect your own server"
+                                android:textColor="@color/md_on_surface_variant"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/badgeOllama"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Active"
+                            android:textColor="@color/md_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <EditText
+                        android:id="@+id/etVpsUrl"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_input_round"
+                        android:hint="nl-ams05.altare.global:31142"
+                        android:inputType="textUri"
+                        android:paddingHorizontal="16dp"
+                        android:singleLine="true"
+                        android:textColor="@color/md_on_surface"
+                        android:textColorHint="@color/md_on_surface_variant"
+                        android:textSize="14sp" />
+
+                    <Spinner
+                        android:id="@+id/spKeylessModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_spinner_round"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="34dp" />
+
+                    <EditText
+                        android:id="@+id/etModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_input_round"
+                        android:hint="Ollama model tag"
+                        android:paddingHorizontal="14dp"
+                        android:singleLine="true"
+                        android:textColor="@color/md_on_surface"
+                        android:textColorHint="@color/md_on_surface_variant"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/pbAi"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:indeterminate="true"
+                        android:visibility="gone"
+                        app:indicatorColor="@color/md_primary"
+                        app:trackColor="@color/md_surface_container_highest"
+                        app:trackCornerRadius="999dp"
+                        app:trackThickness="4dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnAutoConfig"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:stateListAnimator="@null"
+                            android:text="Use &amp; Connect"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_on_primary"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/md_primary"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnPullModel"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingHorizontal="14dp"
+                            android:stateListAnimator="@null"
+                            android:text="Pull"
+                            android:textAllCaps="false"
+                            android:textColor="@color/md_on_surface"
+                            app:backgroundTint="@color/md_surface_container_highest"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- TAB 3: SETUP (clean device controls) -->
     <ScrollView
         android:id="@+id/panelSetup"
         android:layout_width="match_parent"
@@ -347,97 +897,9 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- Server Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cardBackgroundColor="@color/md_surface_container"
-                app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.RoundCard"
-                app:strokeWidth="0dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="18dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="Server"
-                        android:textColor="@color/md_on_surface"
-                        android:textSize="15sp" />
-
-                    <EditText
-                        android:id="@+id/etVpsUrl"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_input_round"
-                        android:hint="nl-ams05.altare.global:31142"
-                        android:inputType="textUri"
-                        android:paddingHorizontal="16dp"
-                        android:singleLine="true"
-                        android:textColor="@color/md_on_surface"
-                        android:textColorHint="@color/md_on_surface_variant"
-                        android:textSize="14sp" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvVpsStatus"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="10dp"
-                            android:layout_weight="1"
-                            android:text="Not connected"
-                            android:textColor="@color/md_on_surface_variant"
-                            android:textSize="12sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnAutoConfig"
-                            style="@style/Widget.Material3.Button"
-                            android:layout_width="wrap_content"
-                            android:layout_height="40dp"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:paddingHorizontal="20dp"
-                            android:stateListAnimator="@null"
-                            android:text="Connect"
-                            android:textAllCaps="false"
-                            android:textColor="@color/md_on_primary"
-                            android:textStyle="bold"
-                            app:backgroundTint="@color/md_primary"
-                            app:cornerRadius="999dp"
-                            app:elevation="0dp" />
-                    </LinearLayout>
-
-                    <com.google.android.material.progressindicator.LinearProgressIndicator
-                        android:id="@+id/pbAi"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:indeterminate="true"
-                        android:visibility="gone"
-                        app:indicatorColor="@color/md_primary"
-                        app:trackColor="@color/md_surface_container_highest"
-                        app:trackCornerRadius="999dp"
-                        app:trackThickness="4dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Grouped Rounded Controls -->
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
                 app:shapeAppearance="@style/Shape.GroupTop"
@@ -449,7 +911,7 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="18dp"
-                    android:paddingVertical="15dp">
+                    android:paddingVertical="16dp">
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -479,11 +941,11 @@
                         android:id="@+id/btnEnableAccess"
                         style="@style/Widget.Material3.Button"
                         android:layout_width="wrap_content"
-                        android:layout_height="38dp"
+                        android:layout_height="40dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:minWidth="0dp"
-                        android:paddingHorizontal="16dp"
+                        android:paddingHorizontal="18dp"
                         android:stateListAnimator="@null"
                         android:text="Open"
                         android:textAllCaps="false"
@@ -509,7 +971,7 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="18dp"
-                    android:paddingVertical="12dp">
+                    android:paddingVertical="14dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -522,14 +984,14 @@
 
                     <LinearLayout
                         android:layout_width="wrap_content"
-                        android:layout_height="38dp"
+                        android:layout_height="40dp"
                         android:background="@drawable/bg_input_round"
                         android:orientation="horizontal"
                         android:padding="3dp">
 
                         <TextView
                             android:id="@+id/btnModeApp"
-                            android:layout_width="68dp"
+                            android:layout_width="70dp"
                             android:layout_height="match_parent"
                             android:clickable="true"
                             android:focusable="true"
@@ -541,7 +1003,7 @@
 
                         <TextView
                             android:id="@+id/btnModeGame"
-                            android:layout_width="68dp"
+                            android:layout_width="70dp"
                             android:layout_height="match_parent"
                             android:clickable="true"
                             android:focusable="true"
@@ -568,7 +1030,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingHorizontal="18dp"
-                    android:paddingVertical="12dp">
+                    android:paddingVertical="14dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -641,67 +1103,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
-                        android:text="Keyless models (10 · no API key)"
+                        android:text="Speed &amp; VPS threads"
                         android:textColor="@color/md_on_surface_variant"
                         android:textSize="12sp" />
-
-                    <Spinner
-                        android:id="@+id/spKeylessModel"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:layout_marginTop="8dp"
-                        android:background="@drawable/bg_spinner_round"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="34dp" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvModelNote"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="8dp"
-                            android:layout_weight="1"
-                            android:text="Default · best Vision + UI"
-                            android:textColor="@color/md_on_surface_variant"
-                            android:textSize="12sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnPullModel"
-                            style="@style/Widget.Material3.Button"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:minWidth="0dp"
-                            android:paddingHorizontal="14dp"
-                            android:stateListAnimator="@null"
-                            android:text="Pull &amp; Use"
-                            android:textAllCaps="false"
-                            android:textColor="@color/md_on_primary_container"
-                            android:textSize="12sp"
-                            app:backgroundTint="@color/md_primary_container"
-                            app:cornerRadius="999dp"
-                            app:elevation="0dp" />
-                    </LinearLayout>
-
-                    <EditText
-                        android:id="@+id/etModel"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_input_round"
-                        android:hint="Custom model tag"
-                        android:paddingHorizontal="14dp"
-                        android:singleLine="true"
-                        android:textColor="@color/md_on_surface"
-                        android:textColorHint="@color/md_on_surface_variant"
-                        android:textSize="13sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"

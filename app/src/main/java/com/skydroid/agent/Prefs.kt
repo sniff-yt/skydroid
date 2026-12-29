@@ -4,6 +4,12 @@ import android.content.Context
 
 object Prefs {
     private const val FILE = "skydroid_prefs"
+    private const val KEY_PROVIDER = "provider_type"
+    private const val KEY_KILO_KEY = "kilo_api_key"
+    private const val KEY_KILO_MODEL = "kilo_model"
+    private const val KEY_KEYLESS_MODEL = "keyless_cloud_model"
+    private const val KEY_PHONE_MODEL = "phone_local_model"
+
     private const val KEY_VPS_URL = "vps_url"
     private const val KEY_MODEL = "model"
     private const val KEY_SPEED = "speed"
@@ -13,6 +19,9 @@ object Prefs {
     private const val KEY_SHOW_VH_HUD = "show_virtual_hud"
 
     const val DEFAULT_MODEL = "qwen3-vl:2b-instruct-q4_K_M"
+    const val DEFAULT_KILO_MODEL = "liquid/lfm-3-1.7b:free"
+    const val DEFAULT_KEYLESS_MODEL = "gemma4:31b"
+    const val DEFAULT_PHONE_MODEL = "qwen2.5-0.5b"
     const val DEFAULT_SPEED = "fast"
     const val DEFAULT_MAX_STEPS = 0 // 0 = Unlimited (∞)
     const val DEFAULT_THREADS = 2
@@ -34,28 +43,50 @@ object Prefs {
         return s.trimEnd('/')
     }
 
-    fun getVpsUrl(ctx: Context): String =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_VPS_URL, "")?.trim().orEmpty()
+    private fun sp(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun getProvider(ctx: Context): ProviderType {
+        val raw = sp(ctx).getString(KEY_PROVIDER, null)
+        // Fresh installs default to Keyless Cloud (works immediately with zero setup!); existing VPS users keep OLLAMA.
+        if (raw == null) {
+            return if (getVpsUrl(ctx).isNotEmpty()) ProviderType.OLLAMA else ProviderType.KEYLESS
+        }
+        return ProviderType.fromName(raw)
+    }
+
+    fun setProvider(ctx: Context, type: ProviderType) {
+        sp(ctx).edit().putString(KEY_PROVIDER, type.name).apply()
+    }
+
+    fun getKiloKey(ctx: Context): String = sp(ctx).getString(KEY_KILO_KEY, "")?.trim().orEmpty()
+    fun setKiloKey(ctx: Context, key: String) = sp(ctx).edit().putString(KEY_KILO_KEY, key.trim()).apply()
+
+    fun getKiloModel(ctx: Context): String =
+        sp(ctx).getString(KEY_KILO_MODEL, DEFAULT_KILO_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_KILO_MODEL }
+    fun setKiloModel(ctx: Context, model: String) = sp(ctx).edit().putString(KEY_KILO_MODEL, model.trim()).apply()
+
+    fun getKeylessModel(ctx: Context): String =
+        sp(ctx).getString(KEY_KEYLESS_MODEL, DEFAULT_KEYLESS_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_KEYLESS_MODEL }
+    fun setKeylessModel(ctx: Context, model: String) = sp(ctx).edit().putString(KEY_KEYLESS_MODEL, model.trim()).apply()
+
+    fun getPhoneModel(ctx: Context): String =
+        sp(ctx).getString(KEY_PHONE_MODEL, DEFAULT_PHONE_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_PHONE_MODEL }
+    fun setPhoneModel(ctx: Context, id: String) = sp(ctx).edit().putString(KEY_PHONE_MODEL, id.trim()).apply()
+
+    fun getVpsUrl(ctx: Context): String = sp(ctx).getString(KEY_VPS_URL, "")?.trim().orEmpty()
 
     fun getModel(ctx: Context): String =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_MODEL, DEFAULT_MODEL)
-            ?.trim().orEmpty().ifEmpty { DEFAULT_MODEL }
+        sp(ctx).getString(KEY_MODEL, DEFAULT_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_MODEL }
 
-    fun getSpeed(ctx: Context): String =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_SPEED, DEFAULT_SPEED) ?: DEFAULT_SPEED
+    fun getSpeed(ctx: Context): String = sp(ctx).getString(KEY_SPEED, DEFAULT_SPEED) ?: DEFAULT_SPEED
 
-    /** 0 means UNLIMITED (∞). Any positive number limits steps to that value. */
-    fun getMaxSteps(ctx: Context): Int =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_MAX_STEPS, DEFAULT_MAX_STEPS).coerceAtLeast(0)
+    fun getMaxSteps(ctx: Context): Int = sp(ctx).getInt(KEY_MAX_STEPS, DEFAULT_MAX_STEPS).coerceAtLeast(0)
 
-    fun getThreads(ctx: Context): Int =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_THREADS, DEFAULT_THREADS).coerceIn(1, 32)
+    fun getThreads(ctx: Context): Int = sp(ctx).getInt(KEY_THREADS, DEFAULT_THREADS).coerceIn(1, 32)
 
-    fun isGameMode(ctx: Context): Boolean =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_GAME_MODE, false)
+    fun isGameMode(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_GAME_MODE, false)
 
-    fun showVirtualHud(ctx: Context): Boolean =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_SHOW_VH_HUD, true)
+    fun showVirtualHud(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SHOW_VH_HUD, true)
 
     fun save(
         ctx: Context,
@@ -67,7 +98,7 @@ object Prefs {
         gameMode: Boolean = isGameMode(ctx),
         showHud: Boolean = showVirtualHud(ctx)
     ) {
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+        sp(ctx).edit()
             .putString(KEY_VPS_URL, normalizeUrl(vpsUrl))
             .putString(KEY_MODEL, model.trim().ifEmpty { DEFAULT_MODEL })
             .putString(KEY_SPEED, speed)
@@ -79,15 +110,14 @@ object Prefs {
     }
 
     fun setGameMode(ctx: Context, enabled: Boolean) {
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_GAME_MODE, enabled)
-            .apply()
+        sp(ctx).edit().putBoolean(KEY_GAME_MODE, enabled).apply()
     }
 
+    /** Crisp responsive settle delays. */
     fun settleDelayMs(speed: String, gameMode: Boolean): Long = when {
-        gameMode -> 25L
-        speed == "fast" -> 140L
-        speed == "balanced" -> 400L
-        else -> 850L
+        gameMode -> 16L
+        speed == "fast" -> 90L
+        speed == "balanced" -> 320L
+        else -> 750L
     }
 }

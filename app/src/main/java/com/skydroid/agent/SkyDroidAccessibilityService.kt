@@ -72,7 +72,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val ollama = OllamaClient()
+    private val aiClient = AiClient()
     private val annotator = AiFrameAnnotator()
 
     private lateinit var wm: WindowManager
@@ -320,6 +320,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 setStroke(1, 0x26FFFFFF)
             }
             setOnClickListener { setExpanded(true, focusInput = true) }
+            TouchFeedback.attach(this, 0.94f)
         }
 
         val dot = View(this).apply {
@@ -651,17 +652,22 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             ChatStore.add(ChatRole.USER_APP, goal, tag = if (activeGameMode) "Game" else "App")
         }
 
-        val vpsUrl = Prefs.getVpsUrl(this)
-        if (vpsUrl.isEmpty()) {
-            ChatStore.add(ChatRole.ERROR, "No server URL configured. Open Setup and tap Connect.")
+        val provider = Prefs.getProvider(this)
+        if (provider == ProviderType.OLLAMA && Prefs.getVpsUrl(this).isEmpty()) {
+            ChatStore.add(ChatRole.ERROR, "No VPS URL set. Open Models to pick Kilo / Keyless Cloud / Phone AI, or enter your VPS URL.")
             releaseWakeLock()
-            setStatus("Set server", running = false, isError = true)
+            setStatus("Pick model", running = false, isError = true)
+            return
+        }
+        if (provider == ProviderType.PHONE_LOCAL && !LocalPhoneEngine.isDownloaded(this, ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(this)))) {
+            ChatStore.add(ChatRole.ERROR, "Phone AI model not downloaded yet. Open Models → Phone Local AI → Download.")
+            releaseWakeLock()
+            setStatus("Download AI", running = false, isError = true)
             return
         }
 
-        val model = Prefs.getModel(this)
-        val modelHasVision = KeylessModels.supportsVision(model)
-        val threads = Prefs.getThreads(this)
+        val activeLabel = aiClient.activeLabel(this)
+        val modelHasVision = aiClient.supportsVision(this)
         val speed = Prefs.getSpeed(this)
         val maxSteps = Prefs.getMaxSteps(this)
         val isGame = activeGameMode
@@ -669,8 +675,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val maxSide = if (isGame) 416 else 512
         val capQ = if (isGame) 50 else 58
 
+        ChatStore.add(ChatRole.SYSTEM, "Using $activeLabel")
         if (isGame && !modelHasVision) {
-            ChatStore.add(ChatRole.SYSTEM, "Note: $model is text-only; pick a Vision model (e.g. qwen3.5:0.8b) for games.")
+            ChatStore.add(ChatRole.SYSTEM, "Tip: $activeLabel is text-only; pick LLM7 Gemma 4 31B or Qwen3-VL for games.")
         }
 
         setStatus("Starting…", running = true)
@@ -716,7 +723,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         collectUiHints(target.root, limit = 24)
                     }
 
-                    // Never send images to a text-only model; otherwise hybrid Fast-UI (~1.6–2.5s) vs Vision (~47s).
+                    // Never send images to a text-only model; otherwise hybrid Fast-UI vs Vision.
                     val useVision = modelHasVision && (isGame || uiCount < 3 || repeats >= 2)
                     var jpg: ByteArray? = null
                     var capMs = 0L
@@ -734,7 +741,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                                 ChatStore.add(ChatRole.ERROR, "Capture retry ($capFailures): $errMsg")
                             }
                             setStatus("Cap retry $capFailures", isError = true)
-                            // In Game Mode, NEVER kill the session on transient capture errors!
                             if (!isGame && capFailures >= 10) {
                                 setStatus("Cap paused", running = false, isError = true)
                                 ChatStore.add(ChatRole.SYSTEM, "Paused after 10 capture failures ($errMsg).")
@@ -765,7 +771,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
                     val (act, rawReply, llmMs) = try {
                         withContext(Dispatchers.IO) {
-                            ollama.nextAction(vpsUrl, model, threads, isGame, goal, jpg, history, uiHints, note, activePkg)
+                            aiClient.nextAction(this@SkyDroidAccessibilityService, isGame, goal, jpg, history, uiHints, note, activePkg)
                         }
                     } catch (ce: kotlinx.coroutines.CancellationException) {
                         throw ce
@@ -951,16 +957,16 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     ): String = when (act.action) {
         "tap" -> {
             annotator.recordTap(act.x, act.y)
-            val ok = dispatchTap(act.x / 1000f * screenW, act.y / 1000f * screenH, 48L)
+            val ok = dispatchTap(act.x / 1000f * screenW, act.y / 1000f * screenH, 32L)
             if (ok) "tap(${act.x.toInt()},${act.y.toInt()})" else "tap_FAIL"
         }
         "double_tap" -> {
             annotator.recordTap(act.x, act.y)
             val px = act.x / 1000f * screenW
             val py = act.y / 1000f * screenH
-            dispatchTap(px, py, 40L)
-            delay(70)
-            dispatchTap(px, py, 40L)
+            dispatchTap(px, py, 28L)
+            delay(55)
+            dispatchTap(px, py, 28L)
             "2x(${act.x.toInt()},${act.y.toInt()})"
         }
         "rapid_tap" -> {

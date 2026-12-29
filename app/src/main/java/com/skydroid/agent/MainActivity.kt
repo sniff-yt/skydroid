@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.TypedValue
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.AdapterView
@@ -40,6 +39,7 @@ class MainActivity : AppCompatActivity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val ollama = OllamaClient()
+    private val aiClient = AiClient(ollama)
     private val chatAdapter = ChatAdapter()
 
     private lateinit var rootLayout: LinearLayout
@@ -47,12 +47,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSubtitle: TextView
     private lateinit var btnToggleIsland: MaterialButton
     private lateinit var btnTabChat: TextView
+    private lateinit var btnTabModels: TextView
     private lateinit var btnTabSetup: TextView
     private lateinit var panelChat: LinearLayout
+    private lateinit var panelModels: View
     private lateinit var panelSetup: View
 
+    // Chat views
     private lateinit var rvChat: RecyclerView
     private lateinit var chatEmptyBox: LinearLayout
+    private lateinit var tvEmptyProvider: TextView
     private lateinit var chipTestAi: MaterialButton
     private lateinit var chipDemoSettings: MaterialButton
     private lateinit var chipRunMode: TextView
@@ -61,30 +65,55 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etChatInput: EditText
     private lateinit var btnChatSend: MaterialButton
 
-    private lateinit var tvAccessStatus: TextView
+    // Model Providers views
+    private lateinit var tvActiveProviderPill: TextView
+    private lateinit var badgeKeyless: TextView
+    private lateinit var tvKeylessNote: TextView
+    private lateinit var spKeylessCloud: Spinner
+    private lateinit var btnUseKeyless: MaterialButton
+    private lateinit var btnTestKeyless: MaterialButton
+
+    private lateinit var badgeKilo: TextView
+    private lateinit var spKiloModel: Spinner
+    private lateinit var etKiloKey: EditText
+    private lateinit var btnUseKilo: MaterialButton
+    private lateinit var btnTestKilo: MaterialButton
+
+    private lateinit var badgePhone: TextView
+    private lateinit var tvPhoneStatus: TextView
+    private lateinit var spPhoneModel: Spinner
+    private lateinit var pbPhoneDownload: LinearProgressIndicator
+    private lateinit var btnPhoneAction: MaterialButton
+    private lateinit var btnPhoneDelete: MaterialButton
+
+    private lateinit var badgeOllama: TextView
     private lateinit var tvVpsStatus: TextView
     private lateinit var pbAi: LinearProgressIndicator
-    private lateinit var btnEnableAccess: MaterialButton
+    private lateinit var etVpsUrl: EditText
+    private lateinit var spKeylessModel: Spinner
+    private lateinit var etModel: EditText
     private lateinit var btnAutoConfig: MaterialButton
+    private lateinit var btnPullModel: MaterialButton
+
+    // Setup views
+    private lateinit var tvAccessStatus: TextView
+    private lateinit var btnEnableAccess: MaterialButton
     private lateinit var btnModeApp: TextView
     private lateinit var btnModeGame: TextView
     private lateinit var swUnlimited: MaterialSwitch
-    private lateinit var etVpsUrl: EditText
-    private lateinit var etModel: EditText
-    private lateinit var spKeylessModel: Spinner
-    private lateinit var tvModelNote: TextView
-    private lateinit var btnPullModel: MaterialButton
     private lateinit var etThreads: EditText
     private lateinit var etMaxSteps: EditText
     private lateinit var spSpeed: Spinner
 
     private val speeds = listOf("fast", "balanced", "deliberate")
     private val speedLabels = listOf("Fast", "Balanced", "Deliberate")
-    private var modelSpinnerReady = false
-    private var aiReady = false
-    private var autoCheckedOnce = false
+    private var activeTab = 0 // 0=Chat, 1=Models, 2=Setup
     private var sendAsAgent = false
-    private var onChatTab = true
+    private var spinnerReadyOllama = false
+    private var spinnerReadyKeyless = false
+    private var spinnerReadyKilo = false
+    private var spinnerReadyPhone = false
+    private var isDownloadingPhone = false
 
     private val chatListener: (List<ChatMessage>) -> Unit = { list ->
         chatAdapter.submit(list)
@@ -96,7 +125,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // True edge-to-edge with explicit insets so status bar / Origin Island NEVER blocks touches!
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
 
@@ -112,21 +140,45 @@ class MainActivity : AppCompatActivity() {
             val topBars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
             val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bottom = maxOf(nav.bottom, ime.bottom)
-            v.setPadding(sidePad, topBars.top, sidePad, bottom)
+            v.setPadding(sidePad, topBars.top, sidePad, maxOf(nav.bottom, ime.bottom))
             insets
         }
 
+        bindViews()
+        attachResponsiveTouch()
+        setupChat()
+        setupModelProviders()
+        setupSettings()
+
+        selectTab(0)
+        ChatStore.subscribe(chatListener)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshUI()
+    }
+
+    override fun onDestroy() {
+        ChatStore.unsubscribe(chatListener)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun bindViews() {
         statusDotHeader = findViewById(R.id.statusDotHeader)
         tvSubtitle = findViewById(R.id.tvSubtitle)
         btnToggleIsland = findViewById(R.id.btnToggleIsland)
         btnTabChat = findViewById(R.id.btnTabChat)
+        btnTabModels = findViewById(R.id.btnTabModels)
         btnTabSetup = findViewById(R.id.btnTabSetup)
         panelChat = findViewById(R.id.panelChat)
+        panelModels = findViewById(R.id.panelModels)
         panelSetup = findViewById(R.id.panelSetup)
 
         rvChat = findViewById(R.id.rvChat)
         chatEmptyBox = findViewById(R.id.chatEmptyBox)
+        tvEmptyProvider = findViewById(R.id.tvEmptyProvider)
         chipTestAi = findViewById(R.id.chipTestAi)
         chipDemoSettings = findViewById(R.id.chipDemoSettings)
         chipRunMode = findViewById(R.id.chipRunMode)
@@ -135,155 +187,82 @@ class MainActivity : AppCompatActivity() {
         etChatInput = findViewById(R.id.etChatInput)
         btnChatSend = findViewById(R.id.btnChatSend)
 
-        tvAccessStatus = findViewById(R.id.tvAccessStatus)
+        tvActiveProviderPill = findViewById(R.id.tvActiveProviderPill)
+        badgeKeyless = findViewById(R.id.badgeKeyless)
+        tvKeylessNote = findViewById(R.id.tvKeylessNote)
+        spKeylessCloud = findViewById(R.id.spKeylessCloud)
+        btnUseKeyless = findViewById(R.id.btnUseKeyless)
+        btnTestKeyless = findViewById(R.id.btnTestKeyless)
+
+        badgeKilo = findViewById(R.id.badgeKilo)
+        spKiloModel = findViewById(R.id.spKiloModel)
+        etKiloKey = findViewById(R.id.etKiloKey)
+        btnUseKilo = findViewById(R.id.btnUseKilo)
+        btnTestKilo = findViewById(R.id.btnTestKilo)
+
+        badgePhone = findViewById(R.id.badgePhone)
+        tvPhoneStatus = findViewById(R.id.tvPhoneStatus)
+        spPhoneModel = findViewById(R.id.spPhoneModel)
+        pbPhoneDownload = findViewById(R.id.pbPhoneDownload)
+        btnPhoneAction = findViewById(R.id.btnPhoneAction)
+        btnPhoneDelete = findViewById(R.id.btnPhoneDelete)
+
+        badgeOllama = findViewById(R.id.badgeOllama)
         tvVpsStatus = findViewById(R.id.tvVpsStatus)
         pbAi = findViewById(R.id.pbAi)
-        btnEnableAccess = findViewById(R.id.btnEnableAccess)
+        etVpsUrl = findViewById(R.id.etVpsUrl)
+        spKeylessModel = findViewById(R.id.spKeylessModel)
+        etModel = findViewById(R.id.etModel)
         btnAutoConfig = findViewById(R.id.btnAutoConfig)
+        btnPullModel = findViewById(R.id.btnPullModel)
+
+        tvAccessStatus = findViewById(R.id.tvAccessStatus)
+        btnEnableAccess = findViewById(R.id.btnEnableAccess)
         btnModeApp = findViewById(R.id.btnModeApp)
         btnModeGame = findViewById(R.id.btnModeGame)
         swUnlimited = findViewById(R.id.swUnlimited)
-        etVpsUrl = findViewById(R.id.etVpsUrl)
-        etModel = findViewById(R.id.etModel)
-        spKeylessModel = findViewById(R.id.spKeylessModel)
-        tvModelNote = findViewById(R.id.tvModelNote)
-        btnPullModel = findViewById(R.id.btnPullModel)
         etThreads = findViewById(R.id.etThreads)
         etMaxSteps = findViewById(R.id.etMaxSteps)
         spSpeed = findViewById(R.id.spSpeed)
+    }
 
+    /** Crisp zero-lag spring press + haptic feedback on every interactive control. */
+    private fun attachResponsiveTouch() {
+        listOf(
+            btnToggleIsland, btnTabChat, btnTabModels, btnTabSetup,
+            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipClear, btnChatSend,
+            btnUseKeyless, btnTestKeyless, btnUseKilo, btnTestKilo,
+            btnPhoneAction, btnPhoneDelete, btnAutoConfig, btnPullModel,
+            btnEnableAccess, btnModeApp, btnModeGame
+        ).forEach { TouchFeedback.attach(it, 0.94f) }
+    }
+
+    private fun setupChat() {
         rvChat.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         rvChat.adapter = chatAdapter
 
-        spSpeed.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, speedLabels)
-        val savedModel = Prefs.getModel(this)
-        spKeylessModel.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            KeylessModels.ALL.map { it.displayName() }
-        )
-        val initialIdx = KeylessModels.ALL.indexOfFirst { it.id.equals(savedModel, ignoreCase = true) }
-        if (initialIdx >= 0) {
-            spKeylessModel.setSelection(initialIdx)
-            tvModelNote.text = KeylessModels.ALL[initialIdx].note
-        } else {
-            tvModelNote.text = "Custom tag · $savedModel"
-        }
-        spKeylessModel.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (!modelSpinnerReady) {
-                    modelSpinnerReady = true
-                    return
-                }
-                val chosen = KeylessModels.ALL[pos]
-                etModel.setText(chosen.id)
-                tvModelNote.text = if (!chosen.supportsVision && Prefs.isGameMode(this@MainActivity)) {
-                    "${chosen.note} (text-only: best for App mode)"
-                } else {
-                    chosen.note
-                }
-                saveFields()
-            }
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-        btnPullModel.setOnClickListener {
-            pulse(it)
-            saveFields()
-            runAutoConfigure(autoPull = true, exactPreferred = true)
-        }
-
-        etVpsUrl.setText(Prefs.getVpsUrl(this))
-        etModel.setText(savedModel)
-        etThreads.setText(Prefs.getThreads(this).toString())
-        spSpeed.setSelection(speeds.indexOf(Prefs.getSpeed(this)).coerceAtLeast(0))
-
-        val savedSteps = Prefs.getMaxSteps(this)
-        swUnlimited.isChecked = savedSteps == 0
-        etMaxSteps.visibility = if (savedSteps == 0) View.GONE else View.VISIBLE
-        if (savedSteps > 0) etMaxSteps.setText(savedSteps.toString())
-
-        // Attach tab click listeners FIRST, then apply initial tab state cleanly
-        btnTabChat.setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectTab(showChat = true)
-        }
-        btnTabSetup.setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            selectTab(showChat = false)
-        }
-
-        btnModeApp.setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            Prefs.setGameMode(this, false)
-            SkyDroidAccessibilityService.instance?.syncModeFromPrefs()
-            refreshUI()
-        }
-        btnModeGame.setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            Prefs.setGameMode(this, true)
-            SkyDroidAccessibilityService.instance?.syncModeFromPrefs()
-            refreshUI()
-        }
-
-        swUnlimited.setOnCheckedChangeListener { _, checked ->
-            etMaxSteps.visibility = if (checked) View.GONE else View.VISIBLE
-            saveFields()
-        }
-
-        btnEnableAccess.setOnClickListener {
-            pulse(it)
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-
-        btnAutoConfig.setOnClickListener {
-            pulse(it)
-            saveFields()
-            runAutoConfigure(autoPull = true)
-        }
-
-        btnToggleIsland.setOnClickListener {
-            pulse(it)
-            saveFields()
-            val svc = SkyDroidAccessibilityService.instance
-            if (svc == null) {
-                Toast.makeText(this, "Turn on SkyDroid in Accessibility first", Toast.LENGTH_SHORT).show()
-                selectTab(showChat = false)
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                return@setOnClickListener
-            }
-            if (svc.isOverlayShowing()) {
-                svc.stopAgent("Bar hidden")
-                svc.hideOverlay()
-                refreshUI()
-            } else {
-                svc.showOverlay(startExpanded = false)
-                ChatStore.add(ChatRole.SYSTEM, "Quick bar + live notification reply active.")
-                selectTab(showChat = true)
-                moveTaskToBack(true)
-            }
-        }
+        btnTabChat.setOnClickListener { selectTab(0) }
+        btnTabModels.setOnClickListener { selectTab(1) }
+        btnTabSetup.setOnClickListener { selectTab(2) }
 
         val pingAction = View.OnClickListener {
-            pulse(it)
-            selectTab(showChat = true)
+            selectTab(0)
             sendChatPrompt("Reply in 4 words: SkyDroid AI is working!")
         }
         chipTestAi.setOnClickListener(pingAction)
         chipQuickTest.setOnClickListener(pingAction)
 
         chipDemoSettings.setOnClickListener {
-            pulse(it)
             val svc = SkyDroidAccessibilityService.instance
             if (svc == null) {
                 ChatStore.add(ChatRole.ERROR, "Turn on Accessibility in Setup first to control apps.")
-                selectTab(showChat = false)
+                selectTab(2)
                 return@setOnClickListener
             }
             svc.startAgent("Open Settings", fromIsland = false, goHomeIfInSelf = true)
         }
 
         chipRunMode.setOnClickListener {
-            pulse(it)
             sendAsAgent = !sendAsAgent
             chipRunMode.text = if (sendAsAgent) "Mode: Agent" else "Mode: Chat"
             chipRunMode.setTextColor(
@@ -295,16 +274,8 @@ class MainActivity : AppCompatActivity() {
             etChatInput.hint = if (sendAsAgent) "Command to run on screen…" else "Message AI…"
         }
 
-        chipClear.setOnClickListener {
-            pulse(it)
-            ChatStore.clear()
-        }
-
-        btnChatSend.setOnClickListener {
-            pulse(it)
-            submitChatBar()
-        }
-
+        chipClear.setOnClickListener { ChatStore.clear() }
+        btnChatSend.setOnClickListener { submitChatBar() }
         etChatInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
                 submitChatBar()
@@ -312,40 +283,228 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
-        selectTab(showChat = Prefs.getVpsUrl(this).isNotEmpty())
-        ChatStore.subscribe(chatListener)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        refreshUI()
-        if (!autoCheckedOnce && Prefs.getVpsUrl(this).isNotEmpty()) {
-            autoCheckedOnce = true
-            runAutoConfigure(autoPull = false)
+        btnToggleIsland.setOnClickListener {
+            saveFields()
+            val svc = SkyDroidAccessibilityService.instance
+            if (svc == null) {
+                Toast.makeText(this, "Turn on SkyDroid in Accessibility first", Toast.LENGTH_SHORT).show()
+                selectTab(2)
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                return@setOnClickListener
+            }
+            if (svc.isOverlayShowing()) {
+                svc.stopAgent("Bar hidden")
+                svc.hideOverlay()
+                refreshUI()
+            } else {
+                svc.showOverlay(startExpanded = false)
+                ChatStore.add(ChatRole.SYSTEM, "Quick bar + notification reply active.")
+                selectTab(0)
+                moveTaskToBack(true)
+            }
         }
     }
 
-    override fun onDestroy() {
-        ChatStore.unsubscribe(chatListener)
-        scope.cancel()
-        super.onDestroy()
+    private fun setupModelProviders() {
+        // 1) Keyless Cloud (10 verified non-local, non-VPS models)
+        val keylessLabels = ProviderCatalog.KEYLESS_CLOUD_MODELS.map { "${it.label}  ·  ${it.badge}" }
+        spKeylessCloud.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, keylessLabels)
+        val kIdx = ProviderCatalog.KEYLESS_CLOUD_MODELS.indexOfFirst { it.id == Prefs.getKeylessModel(this) }.coerceAtLeast(0)
+        spKeylessCloud.setSelection(kIdx)
+        spKeylessCloud.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!spinnerReadyKeyless) { spinnerReadyKeyless = true; return }
+                val m = ProviderCatalog.KEYLESS_CLOUD_MODELS[pos]
+                Prefs.setKeylessModel(this@MainActivity, m.id)
+                tvKeylessNote.text = "${m.id} · ${m.badge}"
+                refreshUI()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        btnUseKeyless.setOnClickListener {
+            val m = ProviderCatalog.KEYLESS_CLOUD_MODELS[spKeylessCloud.selectedItemPosition]
+            Prefs.setKeylessModel(this, m.id)
+            Prefs.setProvider(this, ProviderType.KEYLESS)
+            ChatStore.add(ChatRole.SYSTEM, "Switched to ${m.label} (${m.badge})")
+            refreshUI()
+        }
+        btnTestKeyless.setOnClickListener {
+            val m = ProviderCatalog.KEYLESS_CLOUD_MODELS[spKeylessCloud.selectedItemPosition]
+            Prefs.setKeylessModel(this, m.id)
+            Prefs.setProvider(this, ProviderType.KEYLESS)
+            refreshUI()
+            selectTab(0)
+            sendChatPrompt("Reply ONLY: OK")
+        }
+
+        // 2) Kilo API (free keyless out of the box, optional API key)
+        val kiloLabels = ProviderCatalog.KILO_MODELS.map { "${it.label}  ·  ${it.badge}" }
+        spKiloModel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, kiloLabels)
+        val klIdx = ProviderCatalog.KILO_MODELS.indexOfFirst { it.id == Prefs.getKiloModel(this) }.coerceAtLeast(0)
+        spKiloModel.setSelection(klIdx)
+        etKiloKey.setText(Prefs.getKiloKey(this))
+        spKiloModel.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!spinnerReadyKilo) { spinnerReadyKilo = true; return }
+                Prefs.setKiloModel(this@MainActivity, ProviderCatalog.KILO_MODELS[pos].id)
+                refreshUI()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        btnUseKilo.setOnClickListener {
+            val m = ProviderCatalog.KILO_MODELS[spKiloModel.selectedItemPosition]
+            Prefs.setKiloKey(this, etKiloKey.text?.toString().orEmpty())
+            Prefs.setKiloModel(this, m.id)
+            Prefs.setProvider(this, ProviderType.KILO)
+            ChatStore.add(ChatRole.SYSTEM, "Switched to Kilo API · ${m.label}")
+            refreshUI()
+        }
+        btnTestKilo.setOnClickListener {
+            val m = ProviderCatalog.KILO_MODELS[spKiloModel.selectedItemPosition]
+            Prefs.setKiloKey(this, etKiloKey.text?.toString().orEmpty())
+            Prefs.setKiloModel(this, m.id)
+            Prefs.setProvider(this, ProviderType.KILO)
+            refreshUI()
+            selectTab(0)
+            sendChatPrompt("Reply ONLY: OK")
+        }
+
+        // 3) Local Phone AI (on-device MediaPipe .task — NOT VPS!)
+        val phoneLabels = ProviderCatalog.PHONE_LOCAL_MODELS.map { "${it.label}  ·  ${it.sizeLabel}" }
+        spPhoneModel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, phoneLabels)
+        val pIdx = ProviderCatalog.PHONE_LOCAL_MODELS.indexOfFirst { it.id == Prefs.getPhoneModel(this) }.coerceAtLeast(0)
+        spPhoneModel.setSelection(pIdx)
+        spPhoneModel.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!spinnerReadyPhone) { spinnerReadyPhone = true; return }
+                Prefs.setPhoneModel(this@MainActivity, ProviderCatalog.PHONE_LOCAL_MODELS[pos].id)
+                refreshPhoneCard()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        btnPhoneAction.setOnClickListener {
+            if (isDownloadingPhone) return@setOnClickListener
+            val preset = ProviderCatalog.PHONE_LOCAL_MODELS[spPhoneModel.selectedItemPosition]
+            Prefs.setPhoneModel(this, preset.id)
+            if (LocalPhoneEngine.isDownloaded(this, preset)) {
+                Prefs.setProvider(this, ProviderType.PHONE_LOCAL)
+                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Phone AI · ${preset.label}")
+                refreshUI()
+            } else {
+                downloadPhoneModel(preset)
+            }
+        }
+        btnPhoneDelete.setOnClickListener {
+            val preset = ProviderCatalog.PHONE_LOCAL_MODELS[spPhoneModel.selectedItemPosition]
+            LocalPhoneEngine.deleteModel(this, preset)
+            if (Prefs.getProvider(this) == ProviderType.PHONE_LOCAL) {
+                Prefs.setProvider(this, ProviderType.KEYLESS)
+            }
+            Toast.makeText(this, "Deleted ${preset.label}", Toast.LENGTH_SHORT).show()
+            refreshUI()
+        }
+
+        // 4) Ollama VPS (10 verified self-hosted models)
+        val savedModel = Prefs.getModel(this)
+        spKeylessModel.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            KeylessModels.ALL.map { it.displayName() }
+        )
+        val oIdx = KeylessModels.ALL.indexOfFirst { it.id.equals(savedModel, ignoreCase = true) }
+        if (oIdx >= 0) spKeylessModel.setSelection(oIdx)
+        spKeylessModel.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!spinnerReadyOllama) { spinnerReadyOllama = true; return }
+                etModel.setText(KeylessModels.ALL[pos].id)
+                saveFields()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        etVpsUrl.setText(Prefs.getVpsUrl(this))
+        etModel.setText(savedModel)
+        btnAutoConfig.setOnClickListener {
+            saveFields()
+            Prefs.setProvider(this, ProviderType.OLLAMA)
+            runAutoConfigure(autoPull = true, exactPreferred = false)
+        }
+        btnPullModel.setOnClickListener {
+            saveFields()
+            Prefs.setProvider(this, ProviderType.OLLAMA)
+            runAutoConfigure(autoPull = true, exactPreferred = true)
+        }
+    }
+
+    private fun setupSettings() {
+        spSpeed.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, speedLabels)
+        etThreads.setText(Prefs.getThreads(this).toString())
+        spSpeed.setSelection(speeds.indexOf(Prefs.getSpeed(this)).coerceAtLeast(0))
+
+        val savedSteps = Prefs.getMaxSteps(this)
+        swUnlimited.isChecked = savedSteps == 0
+        etMaxSteps.visibility = if (savedSteps == 0) View.GONE else View.VISIBLE
+        if (savedSteps > 0) etMaxSteps.setText(savedSteps.toString())
+
+        btnModeApp.setOnClickListener {
+            Prefs.setGameMode(this, false)
+            SkyDroidAccessibilityService.instance?.syncModeFromPrefs()
+            refreshUI()
+        }
+        btnModeGame.setOnClickListener {
+            Prefs.setGameMode(this, true)
+            SkyDroidAccessibilityService.instance?.syncModeFromPrefs()
+            refreshUI()
+        }
+        swUnlimited.setOnCheckedChangeListener { _, checked ->
+            etMaxSteps.visibility = if (checked) View.GONE else View.VISIBLE
+            saveFields()
+        }
+        btnEnableAccess.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+    }
+
+    private fun downloadPhoneModel(preset: PhoneModelPreset) {
+        isDownloadingPhone = true
+        pbPhoneDownload.visibility = View.VISIBLE
+        pbPhoneDownload.progress = 0
+        btnPhoneAction.isEnabled = false
+        btnPhoneAction.text = "Downloading…"
+        tvPhoneStatus.text = "Downloading ${preset.sizeLabel} to phone…"
+
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    LocalPhoneEngine.download(this@MainActivity, preset) { pct, mbDone, mbTotal ->
+                        scope.launch {
+                            pbPhoneDownload.progress = pct
+                            tvPhoneStatus.text = "Downloading ${mbDone} / ${mbTotal} MB ($pct%)"
+                        }
+                    }
+                }
+                Prefs.setProvider(this@MainActivity, ProviderType.PHONE_LOCAL)
+                ChatStore.add(ChatRole.SYSTEM, "On-phone model ready: ${preset.label}")
+            } catch (e: Exception) {
+                tvPhoneStatus.text = e.message ?: "Download failed"
+                ChatStore.add(ChatRole.ERROR, "Phone model download failed: ${e.message}")
+            } finally {
+                isDownloadingPhone = false
+                pbPhoneDownload.visibility = View.GONE
+                btnPhoneAction.isEnabled = true
+                refreshUI()
+            }
+        }
     }
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
-    private fun selectTab(showChat: Boolean) {
-        onChatTab = showChat
-        panelChat.visibility = if (showChat) View.VISIBLE else View.GONE
-        panelSetup.visibility = if (showChat) View.GONE else View.VISIBLE
+    private fun selectTab(tab: Int) {
+        activeTab = tab
+        panelChat.visibility = if (tab == 0) View.VISIBLE else View.GONE
+        panelModels.visibility = if (tab == 1) View.VISIBLE else View.GONE
+        panelSetup.visibility = if (tab == 2) View.VISIBLE else View.GONE
         refreshUI()
-    }
-
-    private fun pulse(v: View) {
-        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(65).withEndAction {
-            v.animate().scaleX(1f).scaleY(1f).setDuration(95).start()
-        }.start()
     }
 
     private fun submitChatBar() {
@@ -357,6 +516,7 @@ class MainActivity : AppCompatActivity() {
             val svc = SkyDroidAccessibilityService.instance
             if (svc == null) {
                 ChatStore.add(ChatRole.ERROR, "Turn on Accessibility in Setup first.")
+                selectTab(2)
                 return
             }
             svc.startAgent(text, fromIsland = false, goHomeIfInSelf = true)
@@ -366,27 +526,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendChatPrompt(text: String) {
-        val url = Prefs.getVpsUrl(this)
-        if (url.isEmpty()) {
-            ChatStore.add(ChatRole.ERROR, "No server URL saved. Open Setup and tap Connect.")
-            selectTab(showChat = false)
-            return
-        }
-        val model = Prefs.getModel(this)
-        val threads = Prefs.getThreads(this)
+        val label = aiClient.activeLabel(this)
         ChatStore.add(ChatRole.USER_APP, text, tag = "Chat")
 
         scope.launch {
             try {
                 val (reply, ms) = withContext(Dispatchers.IO) {
-                    ollama.chat(url, model, threads, text)
+                    aiClient.chat(this@MainActivity, text)
                 }
-                ChatStore.add(ChatRole.AI, reply, latencyMs = ms, tag = model)
-                aiReady = true
+                ChatStore.add(ChatRole.AI, reply, latencyMs = ms, tag = label)
                 refreshUI()
             } catch (e: Exception) {
                 ChatStore.add(ChatRole.ERROR, e.message ?: "Chat request failed")
-                aiReady = false
                 refreshUI()
             }
         }
@@ -397,10 +548,26 @@ class MainActivity : AppCompatActivity() {
         cornerRadius = dp(999).toFloat()
     }
 
+    private fun refreshPhoneCard() {
+        val preset = ProviderCatalog.PHONE_LOCAL_MODELS[spPhoneModel.selectedItemPosition]
+        val downloaded = LocalPhoneEngine.isDownloaded(this, preset)
+        if (!isDownloadingPhone) {
+            btnPhoneAction.text = if (downloaded) "Use On-Phone" else "Download (${preset.sizeLabel})"
+            btnPhoneDelete.visibility = if (downloaded) View.VISIBLE else View.GONE
+            tvPhoneStatus.text = if (downloaded) {
+                "Downloaded · runs offline on your phone"
+            } else {
+                "Runs directly on your phone · Offline · No VPS"
+            }
+        }
+    }
+
     private fun refreshUI() {
         val accessOn = SkyDroidAccessibilityService.isEnabled()
         val islandOn = SkyDroidAccessibilityService.instance?.isOverlayShowing() == true
         val isGame = Prefs.isGameMode(this)
+        val provider = Prefs.getProvider(this)
+        val activeLabel = aiClient.activeLabel(this)
 
         val primary = ContextCompat.getColor(this, R.color.md_primary)
         val onPrimary = ContextCompat.getColor(this, R.color.md_on_primary)
@@ -408,15 +575,26 @@ class MainActivity : AppCompatActivity() {
         val ok = ContextCompat.getColor(this, R.color.md_secondary)
         val warn = ContextCompat.getColor(this, R.color.md_warning)
 
-        btnTabChat.background = if (onChatTab) pillDrawable(primary) else null
-        btnTabChat.setTextColor(if (onChatTab) onPrimary else muted)
-        btnTabSetup.background = if (!onChatTab) pillDrawable(primary) else null
-        btnTabSetup.setTextColor(if (!onChatTab) onPrimary else muted)
+        btnTabChat.background = if (activeTab == 0) pillDrawable(primary) else null
+        btnTabChat.setTextColor(if (activeTab == 0) onPrimary else muted)
+        btnTabModels.background = if (activeTab == 1) pillDrawable(primary) else null
+        btnTabModels.setTextColor(if (activeTab == 1) onPrimary else muted)
+        btnTabSetup.background = if (activeTab == 2) pillDrawable(primary) else null
+        btnTabSetup.setTextColor(if (activeTab == 2) onPrimary else muted)
 
         btnModeApp.background = if (!isGame) pillDrawable(primary) else null
         btnModeApp.setTextColor(if (!isGame) onPrimary else muted)
         btnModeGame.background = if (isGame) pillDrawable(primary) else null
         btnModeGame.setTextColor(if (isGame) onPrimary else muted)
+
+        badgeKeyless.visibility = if (provider == ProviderType.KEYLESS) View.VISIBLE else View.GONE
+        badgeKilo.visibility = if (provider == ProviderType.KILO) View.VISIBLE else View.GONE
+        badgePhone.visibility = if (provider == ProviderType.PHONE_LOCAL) View.VISIBLE else View.GONE
+        badgeOllama.visibility = if (provider == ProviderType.OLLAMA) View.VISIBLE else View.GONE
+
+        tvActiveProviderPill.text = "Active: $activeLabel"
+        tvEmptyProvider.text = "$activeLabel\nSwitch anytime in Models."
+        refreshPhoneCard()
 
         if (accessOn) {
             tvAccessStatus.text = "Connected"
@@ -428,19 +606,8 @@ class MainActivity : AppCompatActivity() {
             btnEnableAccess.text = "Open"
         }
 
-        val dotColor = when {
-            accessOn && aiReady -> ok
-            aiReady || accessOn -> primary
-            else -> warn
-        }
-        statusDotHeader.background = pillDrawable(dotColor)
-
-        tvSubtitle.text = when {
-            accessOn && aiReady -> if (isGame) "Game · Ready" else "Ready · ∞"
-            aiReady -> "AI online · turn on Accessibility"
-            accessOn -> "Accessibility on · connect AI"
-            else -> "Setup needed"
-        }
+        statusDotHeader.background = pillDrawable(if (accessOn) ok else primary)
+        tvSubtitle.text = activeLabel
         btnToggleIsland.text = if (islandOn) "Hide bar" else "Start bar"
     }
 
@@ -451,7 +618,7 @@ class MainActivity : AppCompatActivity() {
         val threads = etThreads.text?.toString()?.toIntOrNull() ?: Prefs.DEFAULT_THREADS
         val steps = if (swUnlimited.isChecked) 0 else (etMaxSteps.text?.toString()?.toIntOrNull() ?: 0)
         Prefs.save(this, rawUrl, model, speed, steps, threads, Prefs.isGameMode(this), false)
-        etVpsUrl.setText(Prefs.getVpsUrl(this))
+        if (rawUrl.isNotBlank()) etVpsUrl.setText(Prefs.getVpsUrl(this))
     }
 
     private fun runAutoConfigure(autoPull: Boolean, exactPreferred: Boolean = false) {
@@ -478,7 +645,6 @@ class MainActivity : AppCompatActivity() {
             pbAi.visibility = View.GONE
             btnAutoConfig.isEnabled = true
             btnPullModel.isEnabled = true
-            aiReady = res.ok
 
             if (res.ok) {
                 Prefs.save(
@@ -491,13 +657,14 @@ class MainActivity : AppCompatActivity() {
                     Prefs.isGameMode(this@MainActivity),
                     false
                 )
+                Prefs.setProvider(this@MainActivity, ProviderType.OLLAMA)
                 etVpsUrl.setText(res.vpsUrl)
                 etModel.setText(res.model)
                 tvVpsStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_secondary))
-                ChatStore.add(ChatRole.SYSTEM, "Connected · ${res.message}")
+                ChatStore.add(ChatRole.SYSTEM, "VPS connected · ${res.message}")
             } else {
                 tvVpsStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_error))
-                ChatStore.add(ChatRole.ERROR, "Connect failed: ${res.message}")
+                ChatStore.add(ChatRole.ERROR, "VPS connect failed: ${res.message}")
             }
             tvVpsStatus.text = res.message
             refreshUI()

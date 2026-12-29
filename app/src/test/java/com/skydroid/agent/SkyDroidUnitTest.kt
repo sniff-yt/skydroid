@@ -113,6 +113,22 @@ class SkyDroidUnitTest {
     }
 
     @Test
+    fun providerCatalog_validatesKiloKeylessAndPhoneModels() {
+        assertEquals(10, ProviderCatalog.KEYLESS_CLOUD_MODELS.size)
+        assertEquals(10, ProviderCatalog.KEYLESS_CLOUD_MODELS.map { it.id }.toSet().size)
+        assertTrue(ProviderCatalog.KEYLESS_CLOUD_MODELS.all { it.endpoint.startsWith("https://") })
+        assertTrue(ProviderCatalog.KILO_MODELS.isNotEmpty())
+        assertTrue(ProviderCatalog.KILO_MODELS.all { it.endpoint == ProviderCatalog.KILO_BASE })
+        assertEquals(3, ProviderCatalog.PHONE_LOCAL_MODELS.size)
+        assertTrue(ProviderCatalog.PHONE_LOCAL_MODELS.all { it.downloadUrl.endsWith(".task") })
+        assertEquals(ProviderType.KILO, ProviderType.fromName("kilo"))
+        assertEquals(ProviderType.PHONE_LOCAL, ProviderType.fromName("phone_local"))
+        assertEquals(ProviderType.KEYLESS, ProviderType.fromName("unknown"))
+        assertTrue(ProviderCatalog.findKeyless("gemma4:31b").supportsVision)
+        assertFalse(ProviderCatalog.findKilo("liquid/lfm-3-1.7b:free").supportsVision)
+    }
+
+    @Test
     fun mockRetry_recoversFromTransient500() {
         val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
         val calls = AtomicInteger(0)
