@@ -3,7 +3,6 @@ package com.skydroid.agent
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -21,14 +20,14 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.button.MaterialButtonToggleGroup
-import com.google.android.material.chip.Chip
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.LinearProgressIndicator
-import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,19 +41,22 @@ class MainActivity : AppCompatActivity() {
     private val ollama = OllamaClient()
     private val chatAdapter = ChatAdapter()
 
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var statusDotHeader: View
     private lateinit var tvSubtitle: TextView
     private lateinit var btnToggleIsland: MaterialButton
-    private lateinit var tabGroup: MaterialButtonToggleGroup
-    private lateinit var btnTabChat: MaterialButton
-    private lateinit var btnTabSetup: MaterialButton
+    private lateinit var btnTabChat: TextView
+    private lateinit var btnTabSetup: TextView
     private lateinit var panelChat: LinearLayout
     private lateinit var panelSetup: View
 
     private lateinit var rvChat: RecyclerView
-    private lateinit var tvChatEmpty: TextView
-    private lateinit var chipTestAi: Chip
-    private lateinit var chipRunMode: Chip
-    private lateinit var chipClear: Chip
+    private lateinit var chatEmptyBox: LinearLayout
+    private lateinit var chipTestAi: MaterialButton
+    private lateinit var chipDemoSettings: MaterialButton
+    private lateinit var chipRunMode: TextView
+    private lateinit var chipQuickTest: TextView
+    private lateinit var chipClear: TextView
     private lateinit var etChatInput: EditText
     private lateinit var btnChatSend: MaterialButton
 
@@ -63,11 +65,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pbAi: LinearProgressIndicator
     private lateinit var btnEnableAccess: MaterialButton
     private lateinit var btnAutoConfig: MaterialButton
-    private lateinit var modeGroup: MaterialButtonToggleGroup
-    private lateinit var btnModeApp: MaterialButton
-    private lateinit var btnModeGame: MaterialButton
+    private lateinit var btnModeApp: TextView
+    private lateinit var btnModeGame: TextView
     private lateinit var swUnlimited: MaterialSwitch
-    private lateinit var etVpsUrl: TextInputEditText
+    private lateinit var etVpsUrl: EditText
     private lateinit var etModel: EditText
     private lateinit var etThreads: EditText
     private lateinit var etMaxSteps: EditText
@@ -78,10 +79,11 @@ class MainActivity : AppCompatActivity() {
     private var aiReady = false
     private var autoCheckedOnce = false
     private var sendAsAgent = false
+    private var onChatTab = true
 
     private val chatListener: (List<ChatMessage>) -> Unit = { list ->
         chatAdapter.submit(list)
-        tvChatEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        chatEmptyBox.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         if (list.isNotEmpty()) {
             rvChat.scrollToPosition(list.size - 1)
         }
@@ -89,6 +91,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // True edge-to-edge with explicit insets so status bar / Origin Island NEVER blocks touches!
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -97,18 +101,31 @@ class MainActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
         }
 
+        rootLayout = findViewById(R.id.rootLayout)
+        val sidePad = dp(16)
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
+            val topBars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
+            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottom = maxOf(nav.bottom, ime.bottom)
+            v.setPadding(sidePad, topBars.top, sidePad, bottom)
+            insets
+        }
+
+        statusDotHeader = findViewById(R.id.statusDotHeader)
         tvSubtitle = findViewById(R.id.tvSubtitle)
         btnToggleIsland = findViewById(R.id.btnToggleIsland)
-        tabGroup = findViewById(R.id.tabGroup)
         btnTabChat = findViewById(R.id.btnTabChat)
         btnTabSetup = findViewById(R.id.btnTabSetup)
         panelChat = findViewById(R.id.panelChat)
         panelSetup = findViewById(R.id.panelSetup)
 
         rvChat = findViewById(R.id.rvChat)
-        tvChatEmpty = findViewById(R.id.tvChatEmpty)
+        chatEmptyBox = findViewById(R.id.chatEmptyBox)
         chipTestAi = findViewById(R.id.chipTestAi)
+        chipDemoSettings = findViewById(R.id.chipDemoSettings)
         chipRunMode = findViewById(R.id.chipRunMode)
+        chipQuickTest = findViewById(R.id.chipQuickTest)
         chipClear = findViewById(R.id.chipClear)
         etChatInput = findViewById(R.id.etChatInput)
         btnChatSend = findViewById(R.id.btnChatSend)
@@ -118,7 +135,6 @@ class MainActivity : AppCompatActivity() {
         pbAi = findViewById(R.id.pbAi)
         btnEnableAccess = findViewById(R.id.btnEnableAccess)
         btnAutoConfig = findViewById(R.id.btnAutoConfig)
-        modeGroup = findViewById(R.id.modeGroup)
         btnModeApp = findViewById(R.id.btnModeApp)
         btnModeGame = findViewById(R.id.btnModeGame)
         swUnlimited = findViewById(R.id.swUnlimited)
@@ -127,12 +143,6 @@ class MainActivity : AppCompatActivity() {
         etThreads = findViewById(R.id.etThreads)
         etMaxSteps = findViewById(R.id.etMaxSteps)
         spSpeed = findViewById(R.id.spSpeed)
-
-        // Pill background for chat composer
-        etChatInput.background = GradientDrawable().apply {
-            setColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface_container_high))
-            cornerRadius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 999f, resources.displayMetrics)
-        }
 
         rvChat.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         rvChat.adapter = chatAdapter
@@ -148,25 +158,25 @@ class MainActivity : AppCompatActivity() {
         etMaxSteps.visibility = if (savedSteps == 0) View.GONE else View.VISIBLE
         if (savedSteps > 0) etMaxSteps.setText(savedSteps.toString())
 
-        modeGroup.check(if (Prefs.isGameMode(this)) R.id.btnModeGame else R.id.btnModeApp)
-
-        // Start on Setup tab if no server configured yet, otherwise Chat tab
-        if (Prefs.getVpsUrl(this).isEmpty()) {
-            tabGroup.check(R.id.btnTabSetup)
+        // Attach tab click listeners FIRST, then apply initial tab state cleanly
+        btnTabChat.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            selectTab(showChat = true)
+        }
+        btnTabSetup.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            selectTab(showChat = false)
         }
 
-        tabGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            val showChat = checkedId == R.id.btnTabChat
-            panelChat.visibility = if (showChat) View.VISIBLE else View.GONE
-            panelSetup.visibility = if (showChat) View.GONE else View.VISIBLE
-            tabGroup.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        btnModeApp.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            Prefs.setGameMode(this, false)
+            SkyDroidAccessibilityService.instance?.syncModeFromPrefs()
             refreshUI()
         }
-
-        modeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            Prefs.setGameMode(this, checkedId == R.id.btnModeGame)
+        btnModeGame.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            Prefs.setGameMode(this, true)
             SkyDroidAccessibilityService.instance?.syncModeFromPrefs()
             refreshUI()
         }
@@ -192,33 +202,54 @@ class MainActivity : AppCompatActivity() {
             saveFields()
             val svc = SkyDroidAccessibilityService.instance
             if (svc == null) {
-                Toast.makeText(this, "Enable SkyDroid in Accessibility settings", Toast.LENGTH_SHORT).show()
-                tabGroup.check(R.id.btnTabSetup)
+                Toast.makeText(this, "Turn on SkyDroid in Accessibility first", Toast.LENGTH_SHORT).show()
+                selectTab(showChat = false)
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 return@setOnClickListener
             }
             if (svc.isOverlayShowing()) {
-                svc.stopAgent("Island hidden")
+                svc.stopAgent("Bar hidden")
                 svc.hideOverlay()
                 refreshUI()
             } else {
                 svc.showOverlay(startExpanded = false)
-                ChatStore.add(ChatRole.SYSTEM, "Origin/Dynamic Island pill docked under camera cutout.")
-                tabGroup.check(R.id.btnTabChat)
+                ChatStore.add(ChatRole.SYSTEM, "Quick bar + live notification reply active.")
+                selectTab(showChat = true)
                 moveTaskToBack(true)
             }
         }
 
-        chipTestAi.setOnClickListener {
+        val pingAction = View.OnClickListener {
             pulse(it)
+            selectTab(showChat = true)
             sendChatPrompt("Reply in 4 words: SkyDroid AI is working!")
+        }
+        chipTestAi.setOnClickListener(pingAction)
+        chipQuickTest.setOnClickListener(pingAction)
+
+        chipDemoSettings.setOnClickListener {
+            pulse(it)
+            val svc = SkyDroidAccessibilityService.instance
+            if (svc == null) {
+                ChatStore.add(ChatRole.ERROR, "Turn on Accessibility in Setup first to control apps.")
+                selectTab(showChat = false)
+                return@setOnClickListener
+            }
+            svc.startAgent("Open Settings", fromIsland = false)
+            moveTaskToBack(true)
         }
 
         chipRunMode.setOnClickListener {
             pulse(it)
             sendAsAgent = !sendAsAgent
-            chipRunMode.text = if (sendAsAgent) "Send as: Agent" else "Send as: Chat"
-            etChatInput.hint = if (sendAsAgent) "Command to run on screen…" else "Message AI directly…"
+            chipRunMode.text = if (sendAsAgent) "Mode: Agent" else "Mode: Chat"
+            chipRunMode.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (sendAsAgent) R.color.md_secondary else R.color.md_on_primary_container
+                )
+            )
+            etChatInput.hint = if (sendAsAgent) "Command to run on screen…" else "Message AI…"
         }
 
         chipClear.setOnClickListener {
@@ -238,8 +269,8 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
+        selectTab(showChat = Prefs.getVpsUrl(this).isNotEmpty())
         ChatStore.subscribe(chatListener)
-        refreshUI()
     }
 
     override fun onResume() {
@@ -257,10 +288,20 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun selectTab(showChat: Boolean) {
+        onChatTab = showChat
+        panelChat.visibility = if (showChat) View.VISIBLE else View.GONE
+        panelSetup.visibility = if (showChat) View.GONE else View.VISIBLE
+        refreshUI()
+    }
+
     private fun pulse(v: View) {
         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(75).withEndAction {
-            v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+        v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(65).withEndAction {
+            v.animate().scaleX(1f).scaleY(1f).setDuration(95).start()
         }.start()
     }
 
@@ -272,7 +313,7 @@ class MainActivity : AppCompatActivity() {
         if (sendAsAgent) {
             val svc = SkyDroidAccessibilityService.instance
             if (svc == null) {
-                ChatStore.add(ChatRole.ERROR, "Enable SkyDroid Accessibility Service in Setup first.")
+                ChatStore.add(ChatRole.ERROR, "Turn on Accessibility in Setup first.")
                 return
             }
             svc.startAgent(text, fromIsland = false)
@@ -285,8 +326,8 @@ class MainActivity : AppCompatActivity() {
     private fun sendChatPrompt(text: String) {
         val url = Prefs.getVpsUrl(this)
         if (url.isEmpty()) {
-            ChatStore.add(ChatRole.ERROR, "No server URL saved yet. Go to Setup and tap Auto Connect.")
-            tabGroup.check(R.id.btnTabSetup)
+            ChatStore.add(ChatRole.ERROR, "No server URL saved. Open Setup and tap Connect.")
+            selectTab(showChat = false)
             return
         }
         val model = Prefs.getModel(this)
@@ -309,48 +350,56 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun pillDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(999).toFloat()
+    }
+
     private fun refreshUI() {
         val accessOn = SkyDroidAccessibilityService.isEnabled()
         val islandOn = SkyDroidAccessibilityService.instance?.isOverlayShowing() == true
         val isGame = Prefs.isGameMode(this)
-        val onChat = tabGroup.checkedButtonId == R.id.btnTabChat
 
         val primary = ContextCompat.getColor(this, R.color.md_primary)
-        val primaryCont = ContextCompat.getColor(this, R.color.md_primary_container)
+        val onPrimary = ContextCompat.getColor(this, R.color.md_on_primary)
         val muted = ContextCompat.getColor(this, R.color.md_on_surface_variant)
         val ok = ContextCompat.getColor(this, R.color.md_secondary)
         val warn = ContextCompat.getColor(this, R.color.md_warning)
 
-        btnTabChat.backgroundTintList = ColorStateList.valueOf(if (onChat) primaryCont else 0)
-        btnTabChat.setTextColor(if (onChat) primary else muted)
-        btnTabChat.iconTint = ColorStateList.valueOf(if (onChat) primary else muted)
+        btnTabChat.background = if (onChatTab) pillDrawable(primary) else null
+        btnTabChat.setTextColor(if (onChatTab) onPrimary else muted)
+        btnTabSetup.background = if (!onChatTab) pillDrawable(primary) else null
+        btnTabSetup.setTextColor(if (!onChatTab) onPrimary else muted)
 
-        btnTabSetup.backgroundTintList = ColorStateList.valueOf(if (!onChat) primaryCont else 0)
-        btnTabSetup.setTextColor(if (!onChat) primary else muted)
-        btnTabSetup.iconTint = ColorStateList.valueOf(if (!onChat) primary else muted)
-
-        btnModeApp.backgroundTintList = ColorStateList.valueOf(if (!isGame) primaryCont else 0)
-        btnModeApp.setTextColor(if (!isGame) primary else muted)
-        btnModeGame.backgroundTintList = ColorStateList.valueOf(if (isGame) primaryCont else 0)
-        btnModeGame.setTextColor(if (isGame) primary else muted)
+        btnModeApp.background = if (!isGame) pillDrawable(primary) else null
+        btnModeApp.setTextColor(if (!isGame) onPrimary else muted)
+        btnModeGame.background = if (isGame) pillDrawable(primary) else null
+        btnModeGame.setTextColor(if (isGame) onPrimary else muted)
 
         if (accessOn) {
             tvAccessStatus.text = "Connected"
             tvAccessStatus.setTextColor(ok)
             btnEnableAccess.text = "Manage"
         } else {
-            tvAccessStatus.text = "Off · if blocked, tap App info → Allow restricted"
+            tvAccessStatus.text = "Off · required for touch & screen"
             tvAccessStatus.setTextColor(warn)
             btnEnableAccess.text = "Open"
         }
 
+        val dotColor = when {
+            accessOn && aiReady -> ok
+            aiReady || accessOn -> primary
+            else -> warn
+        }
+        statusDotHeader.background = pillDrawable(dotColor)
+
         tvSubtitle.text = when {
-            accessOn && aiReady -> if (isGame) "Game mode · Ready" else "Ready · ∞"
+            accessOn && aiReady -> if (isGame) "Game · Ready" else "Ready · ∞"
             aiReady -> "AI online · turn on Accessibility"
-            accessOn -> "Accessibility ready · connect AI"
+            accessOn -> "Accessibility on · connect AI"
             else -> "Setup needed"
         }
-        btnToggleIsland.text = if (islandOn) "Hide" else "Island"
+        btnToggleIsland.text = if (islandOn) "Hide bar" else "Start bar"
     }
 
     private fun saveFields() {
@@ -359,7 +408,7 @@ class MainActivity : AppCompatActivity() {
         val speed = speeds.getOrElse(spSpeed.selectedItemPosition) { Prefs.DEFAULT_SPEED }
         val threads = etThreads.text?.toString()?.toIntOrNull() ?: Prefs.DEFAULT_THREADS
         val steps = if (swUnlimited.isChecked) 0 else (etMaxSteps.text?.toString()?.toIntOrNull() ?: 0)
-        Prefs.save(this, rawUrl, model, speed, steps, threads, modeGroup.checkedButtonId == R.id.btnModeGame, false)
+        Prefs.save(this, rawUrl, model, speed, steps, threads, Prefs.isGameMode(this), false)
         etVpsUrl.setText(Prefs.getVpsUrl(this))
     }
 
@@ -401,7 +450,7 @@ class MainActivity : AppCompatActivity() {
                 etVpsUrl.setText(res.vpsUrl)
                 etModel.setText(res.model)
                 tvVpsStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_secondary))
-                ChatStore.add(ChatRole.SYSTEM, "AI connected: ${res.message}")
+                ChatStore.add(ChatRole.SYSTEM, "Connected · ${res.message}")
             } else {
                 tvVpsStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_error))
                 ChatStore.add(ChatRole.ERROR, "Connect failed: ${res.message}")

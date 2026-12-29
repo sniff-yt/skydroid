@@ -1,32 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Safe-zone M3 Expressive soft cookie badge -->
-    <path android:pathData="M54,20 C59,20 61.5,24 65.8,26 C70.1,28 74.8,26.8 77.8,29.8 C80.8,32.8 79.6,37.5 81.6,41.8 C83.6,46.1 87.6,48.6 87.6,53.6 C87.6,58.6 83.6,61.1 81.6,65.4 C79.6,69.7 80.8,74.4 77.8,77.4 C74.8,80.4 70.1,79.2 65.8,81.2 C61.5,83.2 59,87.2 54,87.2 C49,87.2 46.5,83.2 42.2,81.2 C37.9,79.2 33.2,80.4 30.2,77.4 C27.2,74.4 28.4,69.7 26.4,65.4 C24.4,61.1 20.4,58.6 20.4,53.6 C20.4,48.6 24.4,46.1 26.4,41.8 C28.4,37.5 27.2,32.8 30.2,29.8 C33.2,26.8 37.9,28 42.2,26 C46.5,24 49,20 54,20 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="22"
-                android:startY="20"
-                android:endX="86"
-                android:endY="86">
-                <item android:offset="0" android:color="#D3E2FF" />
-                <item android:offset="0.55" android:color="#8AB4F8" />
-                <item android:offset="1" android:color="#A999FF" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:fillColor="#17203B"
-        android:pathData="M54,32 A22,22 0 1,1 53.9,32 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M42,41 L68,53.5 L55.5,57.5 L50.5,70.5 Z" />
-    <path
-        android:fillColor="#93E3B8"
-        android:pathData="M62,38 A3.8,3.8 0 1,0 62,45.6 A3.8,3.8 0 1,0 62,38 Z" />
+        android:pathData="M39,38 L71,53 C72.7,53.8 72.4,56.2 70.6,56.7 L56.8,60.3 C55.9,60.6 55.2,61.3 54.9,62.2 L51.3,75.8 C50.8,77.6 48.4,77.9 47.6,76.1 L36.6,41.3 C36.1,39.5 37.3,37.4 39,38 Z" />
 </vector>

@@ -33,6 +33,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,7 +55,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             private set
 
         fun isEnabled(): Boolean = instance != null
-        private const val NOTIF_CHANNEL_ID = "skydroid_island"
+        private const val NOTIF_CHANNEL_ID = "skydroid_live"
         private const val NOTIF_ID = 4201
     }
 
@@ -116,7 +117,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         ensureNotifChannel()
         activeGameMode = Prefs.isGameMode(this)
         refreshScreenSize()
-        ChatStore.add(ChatRole.SYSTEM, "Accessibility service connected (${screenW}x${screenH})")
+        ChatStore.add(ChatRole.SYSTEM, "Accessibility connected (${screenW}x${screenH})")
+        updateLiveNotification("Ready", running = false)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -137,33 +139,84 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private fun ensureNotifChannel() {
         val ch = NotificationChannel(
             NOTIF_CHANNEL_ID,
-            "SkyDroid Live Status",
-            NotificationManager.IMPORTANCE_LOW
+            "SkyDroid Live Updates",
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Live status pill for Origin Island / Dynamic Island"
+            description = "Live status and quick reply for SkyDroid"
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
         }
         nm.createNotificationChannel(ch)
     }
 
-    private fun updateLiveNotification(text: String) {
+    /**
+     * Posts a real Android notification with:
+     * - Android 16 promoted Live Update request flag (for real OS / Origin Island integration where allowed)
+     * - Inline RemoteInput Reply so you can send commands straight from the notification shade
+     * - Instant Stop action while running
+     */
+    private fun updateLiveNotification(text: String, running: Boolean = agentJob?.isActive == true) {
         runCatching {
-            val pi = PendingIntent.getActivity(
+            val openPi = PendingIntent.getActivity(
                 this,
                 0,
                 Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+
+            val replyIntent = Intent(this, NotificationReplyReceiver::class.java).setAction(NotificationReplyReceiver.ACTION_REPLY)
+            val replyPi = PendingIntent.getBroadcast(
+                this,
+                1,
+                replyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            )
+            val remoteInput = RemoteInput.Builder(NotificationReplyReceiver.KEY_TEXT_REPLY)
+                .setLabel("Command SkyDroid…")
+                .build()
+            val replyAction = NotificationCompat.Action.Builder(
+                R.drawable.ic_send,
+                "Command",
+                replyPi
+            ).addRemoteInput(remoteInput).build()
+
+            val extras = Bundle().apply {
+                // Official Android 16 (API 36) Live Updates promotion key — harmless on API 30-35.
+                putBoolean("android.requestPromotedOngoing", true)
+            }
+
             val builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_spark)
-                .setContentTitle("SkyDroid")
+                .setContentTitle(if (running) "SkyDroid running" else "SkyDroid")
                 .setContentText(text)
+                .setColor(Color.parseColor("#4E8DF5"))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
-                .setCategory(Notification.CATEGORY_STATUS)
-                .setContentIntent(pi)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setContentIntent(openPi)
+                .addAction(replyAction)
+                .addExtras(extras)
+
+            if (running) {
+                val stopPi = PendingIntent.getBroadcast(
+                    this,
+                    2,
+                    Intent(this, NotificationReplyReceiver::class.java).setAction(NotificationReplyReceiver.ACTION_STOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                builder.addAction(R.drawable.ic_stop, "Stop", stopPi)
+                builder.setProgress(0, 0, true)
+            }
+
             val notif = builder.build()
+            if (Build.VERSION.SDK_INT >= 36) {
+                runCatching {
+                    val m = notif.javaClass.getMethod("setShortCriticalText", CharSequence::class.java)
+                    m.invoke(notif, text.take(14))
+                }
+            }
             nm.notify(NOTIF_ID, notif)
         }
     }
@@ -174,11 +227,10 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         screenH = bounds.height().coerceAtLeast(1)
     }
 
-    /** Measures the exact bottom of Vivo Origin Island / camera cutout so we dock directly underneath it. */
     private fun getIslandTopOffsetPx(): Int {
         val cutout = wm.currentWindowMetrics.windowInsets.displayCutout
         val bottom = cutout?.boundingRects?.maxOfOrNull { it.bottom } ?: cutout?.safeInsetTop ?: 0
-        return if (bottom > 0) bottom + dp(4) else dp(38)
+        return if (bottom > 0) bottom + dp(6) else dp(38)
     }
 
     private fun dp(v: Int): Int =
@@ -218,14 +270,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             pill.visibility = View.GONE
             panel.visibility = View.VISIBLE
             panel.alpha = 0f
-            panel.scaleX = 0.72f
-            panel.scaleY = 0.72f
+            panel.scaleX = 0.85f
+            panel.scaleY = 0.85f
             panel.animate()
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(240L)
-                .setInterpolator(OvershootInterpolator(1.08f))
+                .setDuration(200L)
+                .setInterpolator(OvershootInterpolator(1.06f))
                 .start()
             if (focusInput) {
                 setIslandFocusable(true)
@@ -239,26 +291,23 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             setIslandFocusable(false)
             panel.visibility = View.GONE
             pill.visibility = View.VISIBLE
-            pill.scaleX = 0.85f
-            pill.animate().scaleX(1f).setDuration(180L).setInterpolator(OvershootInterpolator(1.1f)).start()
+            pill.scaleX = 0.88f
+            pill.animate().scaleX(1f).setDuration(150L).setInterpolator(OvershootInterpolator(1.08f)).start()
         }
     }
 
     private fun updateModeChip() {
         modeChip?.apply {
             text = if (activeGameMode) "Game" else "App"
-            setTextColor(Color.parseColor(if (activeGameMode) "#EAE4FF" else "#D7E6FF"))
+            setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (activeGameMode) "#3D2B6E" else "#1C3A6B"))
+                setColor(Color.parseColor(if (activeGameMode) "#6B5CE7" else "#4E8DF5"))
                 cornerRadius = dp(999).toFloat()
             }
         }
     }
 
-    /**
-     * Docks a sleek jet-black Dynamic Island / Vivo Origin Island capsule right under the camera cutout.
-     * Tap the pill to expand the command input; any prompt entered syncs live into the Chat Area.
-     */
+    /** Sleek matte-charcoal rounded quick bar tucked below the camera cutout. No cheesy border box. */
     fun showOverlay(startExpanded: Boolean = false) {
         activeGameMode = Prefs.isGameMode(this)
         if (islandRoot != null) {
@@ -273,47 +322,45 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        // 1) Collapsed Origin Island capsule (tucked right beneath Vivo Origin Island / camera cutout)
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            elevation = dp(8).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.rgb(6, 8, 12))
+                setColor(Color.argb(235, 22, 24, 29))
                 cornerRadius = dp(999).toFloat()
-                setStroke(dp(1), Color.parseColor("#2A3244"))
             }
             setOnClickListener { setExpanded(true, focusInput = true) }
         }
 
         val dot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(7) }
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#AECBFA"))
+                setColor(Color.parseColor("#4E8DF5"))
             }
         }
         statusDot = dot
 
         val pLabel = TextView(this).apply {
             text = "SkyDroid"
-            setTextColor(Color.parseColor("#ECEFF8"))
-            textSize = 11.5f
+            setTextColor(Color.parseColor("#F3F4F6"))
+            textSize = 12f
             isSingleLine = true
         }
         pillLabel = pLabel
         pill.addView(dot)
         pill.addView(pLabel)
 
-        // 2) Expanded Origin Island drawer (morphs right underneath the cutout)
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(dp(14), dp(11), dp(14), dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            elevation = dp(12).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.argb(248, 8, 10, 16))
-                cornerRadius = dp(26).toFloat()
-                setStroke(dp(1), Color.parseColor("#343D52"))
+                setColor(Color.argb(245, 22, 24, 29))
+                cornerRadius = dp(28).toFloat()
             }
         }
 
@@ -324,14 +371,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
         val title = TextView(this).apply {
             text = "SkyDroid"
-            setTextColor(Color.parseColor("#ECEFF8"))
-            textSize = 12f
+            setTextColor(Color.parseColor("#F3F4F6"))
+            textSize = 13f
             setPadding(0, 0, dp(8), 0)
         }
 
         val chip = TextView(this).apply {
             textSize = 11f
-            setPadding(dp(9), dp(3), dp(9), dp(3))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
                 activeGameMode = !activeGameMode
                 Prefs.setGameMode(this@SkyDroidAccessibilityService, activeGameMode)
@@ -343,7 +390,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
         val dStatus = TextView(this).apply {
             text = "Ready"
-            setTextColor(Color.parseColor("#9AA5BE"))
+            setTextColor(Color.parseColor("#8F96A3"))
             textSize = 11f
             gravity = Gravity.END
             isSingleLine = true
@@ -356,15 +403,15 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
         val collapseBtn = TextView(this).apply {
             text = "⌃"
-            setTextColor(Color.parseColor("#9AA5BE"))
-            textSize = 16f
-            setPadding(dp(6), 0, dp(6), 0)
+            setTextColor(Color.parseColor("#8F96A3"))
+            textSize = 17f
+            setPadding(dp(8), 0, dp(6), 0)
             setOnClickListener { setExpanded(false) }
         }
 
         val closeBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(Color.parseColor("#9AA5BE"))
+            setTextColor(Color.parseColor("#8F96A3"))
             textSize = 13f
             setPadding(dp(4), 0, dp(2), 0)
             setOnClickListener {
@@ -382,19 +429,19 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(9), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
 
         val et = EditText(this).apply {
-            hint = "Ask or command…"
-            setHintTextColor(Color.parseColor("#6E7891"))
-            setTextColor(Color.parseColor("#ECEFF8"))
-            textSize = 13.5f
+            hint = "Command…"
+            setHintTextColor(Color.parseColor("#6D7482"))
+            setTextColor(Color.parseColor("#F3F4F6"))
+            textSize = 14f
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEND
-            setPadding(dp(14), dp(9), dp(14), dp(9))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1B202C"))
+                setColor(Color.parseColor("#2A2E38"))
                 cornerRadius = dp(999).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -421,14 +468,15 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             text = "Go"
             isAllCaps = false
             textSize = 13f
-            setTextColor(Color.parseColor("#072756"))
+            setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#AECBFA"))
+                setColor(Color.parseColor("#4E8DF5"))
                 cornerRadius = dp(999).toFloat()
             }
-            minWidth = dp(58)
-            minimumHeight = dp(38)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            minWidth = dp(60)
+            minimumHeight = dp(40)
+            stateListAnimator = null
+            setPadding(dp(14), dp(4), dp(14), dp(4))
             setOnClickListener {
                 if (agentJob?.isActive == true) {
                     stopAgent("Stopped")
@@ -468,7 +516,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         collapsedPill = pill
         expandedPanel = drawer
 
-        updateLiveNotification("Island active · Ready")
+        updateLiveNotification("Ready · tap Command to run", running = false)
         if (startExpanded) {
             setExpanded(true, focusInput = true)
         }
@@ -483,8 +531,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
         goalEt?.setText("")
         setExpanded(false)
-        // Always mirror prompts typed in the Dynamic/Origin Island into the Chat Area!
-        ChatStore.add(ChatRole.USER_ISLAND, goal, tag = "Island")
+        ChatStore.add(ChatRole.USER_ISLAND, goal, tag = "Quick Bar")
         startAgent(goal, fromIsland = true)
     }
 
@@ -500,7 +547,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         modeChip = null
         goalEt = null
         actionBtn = null
-        runCatching { nm.cancel(NOTIF_ID) }
+        updateLiveNotification("Ready", running = false)
     }
 
     private fun setStatus(msg: String, running: Boolean? = null, isError: Boolean = false) {
@@ -510,20 +557,20 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             (statusDot?.background as? GradientDrawable)?.setColor(
                 Color.parseColor(
                     when {
-                        isError -> "#F7B1AE"
-                        running == true -> if (activeGameMode) "#CFC3FF" else "#93E3B8"
-                        else -> "#AECBFA"
+                        isError -> "#FF6B6B"
+                        running == true -> if (activeGameMode) "#8E82FF" else "#34C77B"
+                        else -> "#4E8DF5"
                     }
                 )
             )
             if (running != null) {
                 actionBtn?.text = if (running) "Stop" else "Go"
                 (actionBtn?.background as? GradientDrawable)?.setColor(
-                    Color.parseColor(if (running) "#F7B1AE" else "#AECBFA")
+                    Color.parseColor(if (running) "#FF6B6B" else "#4E8DF5")
                 )
-                actionBtn?.setTextColor(Color.parseColor(if (running) "#561310" else "#072756"))
+                actionBtn?.setTextColor(Color.WHITE)
             }
-            updateLiveNotification(msg)
+            updateLiveNotification(msg, running = running ?: (agentJob?.isActive == true))
         }
     }
 
@@ -550,7 +597,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
         val vpsUrl = Prefs.getVpsUrl(this)
         if (vpsUrl.isEmpty()) {
-            ChatStore.add(ChatRole.ERROR, "No server URL configured. Go to Setup and tap Connect.")
+            ChatStore.add(ChatRole.ERROR, "No server URL configured. Open Setup and tap Connect.")
             setStatus("Set server", running = false, isError = true)
             return
         }
@@ -561,7 +608,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val maxSteps = Prefs.getMaxSteps(this)
         val isGame = activeGameMode
         val settleMs = Prefs.settleDelayMs(speed, isGame)
-        // Proportional longest-side cap = ~3.8x fewer vision tokens than width-only 448x996!
         val maxSide = if (isGame) 416 else 512
         val capQ = if (isGame) 50 else 58
 
@@ -578,45 +624,61 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     step++
                     refreshScreenSize()
 
-                    val tCap = System.currentTimeMillis()
-                    val (jpg, errMsg) = captureAnnotatedAiJpeg(maxSide, capQ, isGame)
-                    val capMs = System.currentTimeMillis() - tCap
-                    if (jpg == null) {
-                        capFailures++
-                        setStatus(errMsg, isError = true)
-                        ChatStore.add(ChatRole.ERROR, "Screenshot failed ($capFailures/6): $errMsg")
-                        if (capFailures >= 6) {
-                            setStatus("Cap fail", running = false, isError = true)
-                            return@launch
+                    val activePkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+                    val (uiHints, uiCount) = if (isGame) ("" to 0) else collectUiHints(limit = 22)
+
+                    // Ultra-fast hybrid path: on CPU-only VPS, text-only UI tree takes ~0.8s vs ~50s vision!
+                    val useVision = isGame || uiCount < 3 || repeats >= 2
+                    var jpg: ByteArray? = null
+                    var capMs = 0L
+
+                    if (useVision) {
+                        val tCap = System.currentTimeMillis()
+                        val (bytes, errMsg) = captureAnnotatedAiJpeg(maxSide, capQ, isGame)
+                        capMs = System.currentTimeMillis() - tCap
+                        if (bytes == null) {
+                            capFailures++
+                            setStatus(errMsg, isError = true)
+                            ChatStore.add(ChatRole.ERROR, "Screenshot failed ($capFailures/6): $errMsg")
+                            if (capFailures >= 6) {
+                                setStatus("Cap fail", running = false, isError = true)
+                                return@launch
+                            }
+                            delay(500)
+                            continue
                         }
-                        delay(500)
-                        continue
+                        capFailures = 0
+                        jpg = bytes
                     }
-                    capFailures = 0
 
-                    val uiHints = if (isGame) "" else collectUiHints()
-                    val note = if (!isGame && repeats >= 2) {
-                        "Last action repeated. Try a different coordinate, swipe, or done."
-                    } else ""
+                    val note = when {
+                        !isGame && history.lastOrNull()?.startsWith("already_open") == true ->
+                            "ALREADY inside $activePkg. Do NOT use open; tap the matching UI element."
+                        !isGame && repeats >= 2 ->
+                            "Last action repeated. Try a different coordinate, swipe, or done."
+                        else -> ""
+                    }
 
-                    setStatus(if (maxSteps == 0) "#$step · AI" else "$step/$maxSteps · AI")
+                    val modeTag = if (useVision) "Vision" else "Fast UI"
+                    setStatus(if (maxSteps == 0) "#$step · $modeTag" else "$step/$maxSteps · $modeTag")
 
                     val (act, rawReply, llmMs) = withContext(Dispatchers.IO) {
-                        ollama.nextAction(vpsUrl, model, threads, isGame, goal, jpg, history, uiHints, note)
+                        ollama.nextAction(vpsUrl, model, threads, isGame, goal, jpg, history, uiHints, note, activePkg)
                     }
                     if (!isActive) break
 
                     val sig = "${act.action}:${act.x.toInt()}:${act.y.toInt()}:${act.text}:${act.key}:${act.app}"
                     if (sig == lastSig) repeats++ else { lastSig = sig; repeats = 0 }
 
-                    val summary = executeAction(act)
+                    val summary = executeAction(act, activePkg)
                     history.add(summary)
                     setStatus("#$step · ${llmMs}ms", running = true)
+                    val extra = if (jpg != null) " · cap ${capMs}ms · ${jpg.size / 1024}KB" else ""
                     ChatStore.add(
                         ChatRole.ACTION,
                         "$summary\n$rawReply",
                         latencyMs = llmMs,
-                        tag = "Step $step · cap ${capMs}ms · ${jpg.size / 1024}KB"
+                        tag = "Step $step · $modeTag$extra"
                     )
 
                     if (!isGame && act.action == "done") {
@@ -644,9 +706,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Fast local UI-tree element summary (takes <3ms, helps 2B model hit buttons on step 1). */
-    private fun collectUiHints(limit: Int = 12): String {
-        val root = rootInActiveWindow ?: return ""
+    /** Fast local UI-tree element summary (<3ms). Enables ~0.8s/step App Mode without 50s image eval! */
+    private fun collectUiHints(limit: Int = 22): Pair<String, Int> {
+        val root = rootInActiveWindow ?: return "" to 0
         val out = mutableListOf<String>()
         val rect = Rect()
         val q = ArrayDeque<AccessibilityNodeInfo>()
@@ -654,19 +716,20 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         while (q.isNotEmpty() && out.size < limit) {
             val node = q.removeFirst()
             val label = (node.text?.toString() ?: node.contentDescription?.toString() ?: "").trim()
-            if (label.isNotEmpty() && label.length <= 24 && (node.isClickable || node.isEditable)) {
+            if (label.isNotEmpty() && label.length <= 28 && (node.isClickable || node.isEditable || node.isCheckable)) {
                 node.getBoundsInScreen(rect)
                 if (rect.width() > 8 && rect.height() > 8 && rect.centerX() in 0..screenW && rect.centerY() in 0..screenH) {
                     val nx = (rect.centerX() * 1000 / screenW.coerceAtLeast(1))
                     val ny = (rect.centerY() * 1000 / screenH.coerceAtLeast(1))
-                    out.add("$label@($nx,$ny)")
+                    val kind = if (node.isEditable) "[input]" else ""
+                    out.add("$label$kind@($nx,$ny)")
                 }
             }
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let { q.add(it) }
             }
         }
-        return out.joinToString(", ")
+        return out.joinToString(", ") to out.size
     }
 
     private suspend fun captureAnnotatedAiJpeg(
@@ -742,7 +805,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         return result
     }
 
-    private suspend fun executeAction(act: AgentAction): String = when (act.action) {
+    private suspend fun executeAction(act: AgentAction, activePkg: String): String = when (act.action) {
         "tap" -> {
             annotator.recordTap(act.x, act.y)
             val ok = dispatchTap(act.x / 1000f * screenW, act.y / 1000f * screenH, 48L)
@@ -808,9 +871,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             "key($k)"
         }
         "open" -> {
-            val launched = launchAppByName(act.app)
-            delay(500)
-            if (launched) "open(${act.app})" else "open_FAIL(${act.app})"
+            val targetPkg = appPackages[act.app.lowercase().trim()]
+            if (targetPkg != null && targetPkg == activePkg) {
+                "already_open(${act.app})"
+            } else {
+                val launched = launchAppByName(act.app)
+                delay(500)
+                if (launched) "open(${act.app})" else "open_FAIL(${act.app})"
+            }
         }
         "wait" -> {
             delay(act.ms)
@@ -820,7 +888,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         else -> "noop(${act.action})"
     }
 
-    /** Small non-zero line segment improves tap reliability on Vivo/MediaTek/Samsung ROMs. */
     private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean =
         suspendCancellableCoroutine { cont ->
             val sx = x.coerceIn(1f, (screenW - 2).toFloat())

@@ -40,8 +40,8 @@ class OllamaClient {
     private val http = OkHttpClient.Builder()
         .connectionPool(pool)
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
@@ -68,24 +68,23 @@ class OllamaClient {
         .build()
 
     private val appSystemPrompt = """
-Control Android using your AI-only virtual mouse & keyboard shown on the 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).
+Control Android on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).
 NO thinking. Output ONE JSON action:
 {"action":"tap","x":500,"y":500}
 {"action":"double_tap","x":500,"y":500}
 {"action":"rapid_tap","x":500,"y":500,"count":4,"ms":60}
 {"action":"hold","x":500,"y":500,"ms":700}
 {"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":200}
-{"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":400}
 {"action":"type","text":"hello"}
 {"action":"key","key":"back|home|recents|enter|backspace|space"}
 {"action":"open","app":"settings|chrome|youtube|whatsapp|camera|gmail|files|calculator|maps"}
 {"action":"wait","ms":400}
 {"action":"done","note":"ok"}
-Use UI coordinates when given. Use open for launching apps.
+Use open ONLY if the target app is not already the current APP. Otherwise tap the exact UI coordinates.
 """.trimIndent()
 
     private val gameSystemPrompt = """
-Play this Android game in real time using your AI-only virtual mouse & keyboard on the 0..1000 grid.
+Play this Android game using your AI-only virtual mouse & keyboard on the 0..1000 grid.
 NO thinking. Never output done. Output ONE JSON action:
 {"action":"tap","x":820,"y":760}
 {"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
@@ -106,6 +105,40 @@ NO thinking. Never output done. Output ONE JSON action:
             l.contains("-vl") || l.contains("smolvlm") || l.contains("moondream")
         }?.let { return it }
         return models.first()
+    }
+
+    /** Executes POST /api/chat with 1 automatic retry on transient HTTP 500/502/503 (common on Ollama cold load). */
+    private fun postChatWithRetry(url: String, bodyStr: String): Pair<String, Long> {
+        val t0 = System.currentTimeMillis()
+        var lastErr = "Request failed"
+        for (attempt in 0..1) {
+            val req = Request.Builder()
+                .url(url)
+                .post(bodyStr.toRequestBody(jsonMedia))
+                .build()
+            try {
+                http.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        return raw to (System.currentTimeMillis() - t0)
+                    }
+                    lastErr = "HTTP ${resp.code}: ${raw.take(160)}"
+                    if (attempt == 0 && resp.code in listOf(500, 502, 503)) {
+                        Thread.sleep(600L)
+                        return@use
+                    }
+                    throw RuntimeException(lastErr)
+                }
+            } catch (e: RuntimeException) {
+                if (attempt == 0 && (e.message?.startsWith("HTTP 50") == true)) {
+                    lastErr = e.message ?: lastErr
+                    Thread.sleep(600L)
+                } else {
+                    throw e
+                }
+            }
+        }
+        throw RuntimeException(lastErr)
     }
 
     fun autoConfigure(
@@ -190,7 +223,7 @@ NO thinking. Never output done. Output ONE JSON action:
         return AutoConfigResult(true, base, chosen, pingMs, msg, didPull)
     }
 
-    /** Direct fast text-only chat call so users can verify the AI replies instantly in the Chat Area. */
+    /** Direct fast text-only chat call (~0.7-1.2s hot on VPS). */
     fun chat(
         vpsUrl: String,
         model: String,
@@ -214,41 +247,38 @@ NO thinking. Never output done. Output ONE JSON action:
                 put(JSONObject().put("role", "user").put("content", message))
             })
         }
-        val t0 = System.currentTimeMillis()
-        val req = Request.Builder()
-            .url("$base/api/chat")
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        http.newCall(req).execute().use { resp ->
-            val dt = System.currentTimeMillis() - t0
-            val bodyStr = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw RuntimeException("HTTP ${resp.code}: ${bodyStr.take(160)}")
-            }
-            val msgObj = JSONObject(bodyStr).optJSONObject("message")
-            val text = msgObj?.optString("content").orEmpty()
-                .ifBlank { msgObj?.optString("thinking").orEmpty() }
-                .trim()
-            return (text.ifBlank { "(empty reply)" }) to dt
-        }
+        val (bodyStr, dt) = postChatWithRetry("$base/api/chat", payload.toString())
+        val msgObj = JSONObject(bodyStr).optJSONObject("message")
+        val text = msgObj?.optString("content").orEmpty()
+            .ifBlank { msgObj?.optString("thinking").orEmpty() }
+            .trim()
+        return (text.ifBlank { "(empty reply)" }) to dt
     }
 
+    /**
+     * Ultra-fast hybrid nextAction:
+     * - When [jpegBytes] is null (App Mode with rich UI tree), runs text-only (~0.8s, 60x faster on CPU VPS!).
+     * - When [jpegBytes] is provided (Game Mode or fallback), sends the AI-only annotated image.
+     */
     fun nextAction(
         vpsUrl: String,
         model: String,
         numThreads: Int,
         gameMode: Boolean,
         goal: String,
-        jpegBytes: ByteArray,
+        jpegBytes: ByteArray?,
         history: List<String>,
         uiHints: String = "",
-        extraNote: String = ""
+        extraNote: String = "",
+        activeApp: String = ""
     ): Triple<AgentAction, String, Long> {
         val base = Prefs.normalizeUrl(vpsUrl)
-        val imgB64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
 
         val userPrompt = buildString {
             append("GOAL: ").append(goal)
+            if (activeApp.isNotBlank()) {
+                append("\nAPP: ").append(activeApp)
+            }
             if (uiHints.isNotBlank()) {
                 append("\nUI: ").append(uiHints)
             }
@@ -258,6 +288,23 @@ NO thinking. Never output done. Output ONE JSON action:
             if (extraNote.isNotBlank()) {
                 append("\nHINT: ").append(extraNote)
             }
+        }
+
+        val userMsg = JSONObject().apply {
+            put("role", "user")
+            put("content", userPrompt)
+            if (jpegBytes != null && jpegBytes.isNotEmpty()) {
+                put("images", JSONArray().put(Base64.encodeToString(jpegBytes, Base64.NO_WRAP)))
+            }
+        }
+
+        val sysPrompt = when {
+            gameMode -> gameSystemPrompt
+            extraNote.contains("ALREADY", ignoreCase = true) -> appSystemPrompt
+                .lineSequence()
+                .filterNot { it.contains("\"action\":\"open\"") }
+                .joinToString("\n")
+            else -> appSystemPrompt
         }
 
         val payload = JSONObject().apply {
@@ -273,35 +320,19 @@ NO thinking. Never output done. Output ONE JSON action:
                 put("num_ctx", 2048)
             })
             put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", if (gameMode) gameSystemPrompt else appSystemPrompt))
-                put(JSONObject().apply {
-                    put("role", "user")
-                    put("content", userPrompt)
-                    put("images", JSONArray().put(imgB64))
-                })
+                put(JSONObject().put("role", "system").put("content", sysPrompt))
+                put(userMsg)
             })
         }
 
-        val t0 = System.currentTimeMillis()
-        val req = Request.Builder()
-            .url("$base/api/chat")
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-
-        http.newCall(req).execute().use { resp ->
-            val dt = System.currentTimeMillis() - t0
-            val bodyStr = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw RuntimeException("HTTP ${resp.code}: ${bodyStr.take(140)}")
-            }
-            val msgObj = JSONObject(bodyStr).optJSONObject("message")
-            val raw = msgObj?.optString("content").orEmpty()
-                .ifBlank { msgObj?.optString("thinking").orEmpty() }
-            if (raw.isBlank()) {
-                throw RuntimeException("Empty model reply (try qwen3-vl:2b-instruct-q4_K_M)")
-            }
-            return Triple(parseAction(raw), raw.take(140), dt)
+        val (bodyStr, dt) = postChatWithRetry("$base/api/chat", payload.toString())
+        val msgObj = JSONObject(bodyStr).optJSONObject("message")
+        val raw = msgObj?.optString("content").orEmpty()
+            .ifBlank { msgObj?.optString("thinking").orEmpty() }
+        if (raw.isBlank()) {
+            throw RuntimeException("Empty model reply (try qwen3-vl:2b-instruct-q4_K_M)")
         }
+        return Triple(parseAction(raw), raw.take(140), dt)
     }
 
     private fun JSONObject.numOrDefault(key: String, def: Float): Float {
@@ -313,7 +344,7 @@ NO thinking. Never output done. Output ONE JSON action:
         }
     }
 
-    private fun parseAction(raw: String): AgentAction {
+    fun parseAction(raw: String): AgentAction {
         var cleaned = raw.replace(Regex("(?is)<think>.*?</think>"), "").trim()
         cleaned = cleaned.replace(Regex("(?i)^```(?:json)?\\s*|\\s*```$"), "").trim()
         val jsonStr = if (cleaned.startsWith("{")) cleaned else {

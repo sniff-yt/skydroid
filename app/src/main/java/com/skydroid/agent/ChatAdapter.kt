@@ -46,58 +46,58 @@ class ChatAdapter : RecyclerView.Adapter<ChatAdapter.VH>() {
             tvText.text = msg.text
             tvMeta.text = msg.meta
 
-            val (align, bgColor, textColor, metaColor, radii) = when (msg.role) {
+            val style = when (msg.role) {
                 ChatRole.USER_APP -> BubbleStyle(
+                    Gravity.END,
+                    ContextCompat.getColor(ctx, R.color.md_primary),
+                    ContextCompat.getColor(ctx, R.color.md_on_primary),
+                    Color.argb(200, 255, 255, 255),
+                    floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(8), dp(8), dp(22), dp(22))
+                )
+                ChatRole.USER_ISLAND -> BubbleStyle(
                     Gravity.END,
                     ContextCompat.getColor(ctx, R.color.md_primary_container),
                     ContextCompat.getColor(ctx, R.color.md_on_primary_container),
                     ContextCompat.getColor(ctx, R.color.md_primary),
-                    floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(6), dp(6), dp(22), dp(22))
-                )
-                ChatRole.USER_ISLAND -> BubbleStyle(
-                    Gravity.END,
-                    ContextCompat.getColor(ctx, R.color.md_tertiary_container),
-                    ContextCompat.getColor(ctx, R.color.md_on_tertiary_container),
-                    ContextCompat.getColor(ctx, R.color.md_tertiary),
-                    floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(6), dp(6), dp(22), dp(22))
+                    floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(8), dp(8), dp(22), dp(22))
                 )
                 ChatRole.AI -> BubbleStyle(
                     Gravity.START,
                     ContextCompat.getColor(ctx, R.color.md_surface_container_high),
                     ContextCompat.getColor(ctx, R.color.md_on_surface),
                     ContextCompat.getColor(ctx, R.color.md_on_surface_variant),
-                    floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(22), dp(22), dp(6), dp(6))
+                    floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(22), dp(22), dp(8), dp(8))
                 )
                 ChatRole.ACTION -> BubbleStyle(
                     Gravity.START,
                     ContextCompat.getColor(ctx, R.color.md_secondary_container),
                     ContextCompat.getColor(ctx, R.color.md_on_secondary_container),
                     ContextCompat.getColor(ctx, R.color.md_secondary),
-                    floatArrayOf(dp(18), dp(18), dp(18), dp(18), dp(18), dp(18), dp(6), dp(6))
+                    floatArrayOf(dp(20), dp(20), dp(20), dp(20), dp(20), dp(20), dp(8), dp(8))
                 )
                 ChatRole.ERROR -> BubbleStyle(
                     Gravity.START,
                     ContextCompat.getColor(ctx, R.color.md_error_container),
                     ContextCompat.getColor(ctx, R.color.md_error),
                     ContextCompat.getColor(ctx, R.color.md_error),
-                    floatArrayOf(dp(18), dp(18), dp(18), dp(18), dp(18), dp(18), dp(6), dp(6))
+                    floatArrayOf(dp(20), dp(20), dp(20), dp(20), dp(20), dp(20), dp(8), dp(8))
                 )
                 ChatRole.SYSTEM -> BubbleStyle(
                     Gravity.CENTER_HORIZONTAL,
-                    Color.argb(180, 27, 32, 44),
+                    ContextCompat.getColor(ctx, R.color.md_surface_container),
                     ContextCompat.getColor(ctx, R.color.md_on_surface_variant),
                     ContextCompat.getColor(ctx, R.color.md_on_surface_variant),
                     floatArrayOf(dp(999), dp(999), dp(999), dp(999), dp(999), dp(999), dp(999), dp(999))
                 )
             }
 
-            row.gravity = align
-            tvText.setTextColor(textColor)
-            tvMeta.setTextColor(metaColor)
+            row.gravity = style.gravity
+            tvText.setTextColor(style.textColor)
+            tvMeta.setTextColor(style.metaColor)
             tvMeta.visibility = if (msg.meta.isBlank()) View.GONE else View.VISIBLE
             bubble.background = GradientDrawable().apply {
-                setColor(bgColor)
-                cornerRadii = radii
+                setColor(style.bgColor)
+                cornerRadii = style.radii
             }
         }
     }
