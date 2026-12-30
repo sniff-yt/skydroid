@@ -27,7 +27,10 @@ enum class BuddyMood {
  * Cute Material 3 Expressive circular AI Buddy with live animated expressions.
  * Uses SkyDroid's signature matte obsidian + cobalt/indigo palette — zero rainbow slop!
  */
-class SkyDroidBuddyView(context: Context) : View(context) {
+class SkyDroidBuddyView @JvmOverloads constructor(
+    context: Context,
+    attrs: android.util.AttributeSet? = null
+) : View(context, attrs) {
 
     var mood: BuddyMood = BuddyMood.IDLE
         set(value) {

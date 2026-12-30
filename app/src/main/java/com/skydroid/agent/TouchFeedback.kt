@@ -28,5 +28,13 @@ object TouchFeedback {
             }
             false // never consume click/scroll events
         }
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                v.animate().cancel()
+                v.scaleX = 1f
+                v.scaleY = 1f
+            }
+        })
     }
 }

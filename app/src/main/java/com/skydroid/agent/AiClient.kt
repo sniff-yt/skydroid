@@ -9,6 +9,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class ActionBatch(
@@ -18,12 +20,87 @@ data class ActionBatch(
     val modelUsed: String
 )
 
+/** Carries full HTTP error body internally so failover logic can detect account/promotion limits without dumping raw JSON to users. */
+class HttpProviderException(
+    val code: Int,
+    val model: String,
+    val endpoint: String,
+    val rawBody: String
+) : RuntimeException("HTTP $code ($model): ${rawBody.take(120)}")
+
 /**
  * Unified AI client with AUTOMATIC INSTANT FAILOVER across live free models:
- * If any free cloud model hits HTTP 429/500/502/503/504, timeout, or non-JSON,
- * it immediately rotates to the next working model (and optional VPS fallback).
+ * - If an anonymous endpoint hits PROMOTION_MODEL_LIMIT_REACHED / account quota / 402 FREE_LIMIT,
+ *   the entire host is put on cooldown so remaining models on that host are skipped immediately.
+ * - If a single model hits transient 429/5xx, timeout, or non-JSON, it rotates to the next model.
  */
-class AiClient(private val ollama: OllamaClient = OllamaClient()) {
+class AiClient(
+    private val ollama: OllamaClient = OllamaClient(),
+    private val nowMs: () -> Long = { System.currentTimeMillis() }
+) {
+    companion object {
+        const val PROMOTION_COOLDOWN_MS = 10L * 60L * 1000L // 10 min for account/promo limit
+        const val FREE_WINDOW_COOLDOWN_MS = 45L * 1000L     // 45s for Pollinations network window
+
+        const val FRIENDLY_KILO_LIMIT_MSG =
+            "Free Kilo limit reached — add a free Kilo key in Models, switch to Local Phone AI, or connect Ollama VPS."
+        const val FRIENDLY_CLOUD_LIMIT_MSG =
+            "Free cloud rate limit reached — wait a minute, add a free Kilo key in Models, switch to Local Phone AI, or connect Ollama VPS."
+
+        private val hostCooldowns = ConcurrentHashMap<String, Long>()
+
+        fun clearCooldowns() {
+            hostCooldowns.clear()
+        }
+
+        fun extractHost(endpoint: String): String =
+            runCatching { URI(endpoint).host?.lowercase() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: endpoint.lowercase()
+
+        fun cooldownKey(endpoint: String, hasApiKey: Boolean): String =
+            "${if (hasApiKey) "auth" else "anon"}|${extractHost(endpoint)}"
+
+        fun isPromotionOrAccountLimit(message: String, httpCode: Int = 0): Boolean {
+            val l = message.lowercase()
+            if (l.contains("promotion_model_limit_reached")) return true
+            if (httpCode == 429 || l.contains("http 429") || l.contains("rate limit") || l.contains("quota") || l.contains("allowance")) {
+                return l.contains("sign up") ||
+                    l.contains("signup") ||
+                    l.contains("limit reached") ||
+                    l.contains("limit_reached") ||
+                    l.contains("free token allowance") ||
+                    l.contains("allowance has been reached") ||
+                    l.contains("daily limit") ||
+                    l.contains("credits") ||
+                    l.contains("insufficient") ||
+                    l.contains("free tier") ||
+                    l.contains("quota exceeded") ||
+                    l.contains("account limit")
+            }
+            return false
+        }
+
+        fun isShortWindowLimit(message: String, httpCode: Int = 0): Boolean {
+            val l = message.lowercase()
+            return httpCode == 402 ||
+                l.contains("free_limit") ||
+                l.contains("every 45 seconds") ||
+                l.contains("http 402")
+        }
+
+        fun isNonRetryableError(message: String): Boolean {
+            val l = message.lowercase()
+            return l.contains("free kilo limit reached") ||
+                l.contains("free cloud rate limit reached") ||
+                l.contains("no vps url") ||
+                l.contains("not downloaded")
+        }
+
+        fun buildFriendlyLimitError(sawKiloLimit: Boolean): RuntimeException =
+            RuntimeException(if (sawKiloLimit) FRIENDLY_KILO_LIMIT_MSG else FRIENDLY_CLOUD_LIMIT_MSG)
+    }
+
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
@@ -32,6 +109,21 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
+
+    fun isEndpointOnCooldown(endpoint: String, hasApiKey: Boolean): Boolean {
+        val key = cooldownKey(endpoint, hasApiKey)
+        val until = hostCooldowns[key] ?: return false
+        if (nowMs() >= until) {
+            hostCooldowns.remove(key, until)
+            return false
+        }
+        return true
+    }
+
+    private fun recordCooldown(endpoint: String, hasApiKey: Boolean, durationMs: Long) {
+        val until = nowMs() + durationMs
+        hostCooldowns[cooldownKey(endpoint, hasApiKey)] = until
+    }
 
     private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean, gameProfile: GameProfile? = null): String = if (gameMode) {
         buildString {
@@ -78,6 +170,41 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         lines.joinToString("\n")
     }
 
+    /** Ultra-compact prompt tailored for tiny on-device models (SmolLM 135M / Qwen2.5 0.5B, ekv1280). */
+    private fun compactLocalPrompt(
+        gameMode: Boolean,
+        hideOpen: Boolean,
+        goal: String,
+        activeApp: String,
+        boxTable: String,
+        history: List<String>,
+        extraNote: String
+    ): String = buildString {
+        if (gameMode) {
+            append("Reply ONLY ONE JSON:\n")
+            append("""{"action":"tap","box":1} or {"action":"rapid_tap","box":1,"count":4,"ms":60} or {"action":"swipe","from_box":18,"to_box":6} or {"action":"hold","box":17,"ms":500} or {"action":"key","key":"space"}""")
+        } else {
+            append("Reply ONLY ONE JSON:\n")
+            append("""{"action":"tap","box":1} or {"action":"swipe","from_box":10,"to_box":3} or {"action":"type","text":"hi"} or {"action":"key","key":"back"}""")
+            if (!hideOpen) append(""" or {"action":"open","app":"settings"}""")
+            append(""" or {"action":"done","note":"ok"}""")
+        }
+        append("\nGOAL: ").append(goal.take(120))
+        if (activeApp.isNotBlank()) append("\nAPP: ").append(activeApp.substringAfterLast('.'))
+        if (boxTable.isNotBlank()) {
+            // Keep max 12 compact box entries so small 1280-token KV cache always has room to answer.
+            val trimmedBoxes = boxTable.split(" | ").take(12).joinToString(" | ") { it.take(18) }
+            append("\nBOXES: ").append(trimmedBoxes)
+        }
+        if (history.isNotEmpty()) {
+            append("\nLAST: ").append(history.takeLast(2).joinToString("->").take(60))
+        }
+        if (extraNote.isNotBlank()) {
+            append("\nHINT: ").append(extraNote.take(80))
+        }
+        append("\nJSON:")
+    }
+
     fun activeLabel(ctx: Context): String = when (Prefs.getProvider(ctx)) {
         ProviderType.KILO -> "Kilo · ${Prefs.getKiloModel(ctx).substringAfterLast('/')}"
         ProviderType.KEYLESS -> ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx)).label
@@ -92,21 +219,70 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         ProviderType.OLLAMA -> KeylessModels.supportsVision(Prefs.getModel(ctx))
     }
 
-    /** Runs [fn] across [candidates], rotating immediately on HTTP 429/5xx, timeout, or bad reply. */
+    /**
+     * Runs [fn] across [candidates], rotating immediately on HTTP 429/5xx, timeout, or bad reply.
+     * Skips any endpoint currently on host cooldown without burning [maxAttempts].
+     */
     fun <T> executeWithFailover(
         candidates: List<CloudPreset>,
         maxAttempts: Int = 5,
+        hasApiKeyFor: (CloudPreset) -> Boolean = { false },
         fn: (CloudPreset) -> T
     ): Pair<T, CloudPreset> {
         var lastErr: Exception? = null
-        val limit = minOf(candidates.size, maxAttempts.coerceAtLeast(1))
-        for (i in 0 until limit) {
-            val c = candidates[i]
+        var attempts = 0
+        var skippedCooldown = 0
+        var sawKiloLimit = false
+        var sawAnyLimit = false
+        val limit = maxAttempts.coerceAtLeast(1)
+
+        for (c in candidates) {
+            if (attempts >= limit) break
+            val hasKey = hasApiKeyFor(c)
+            // Respect anonymous host cooldowns (authenticated user keys bypass anonymous limits!).
+            if (!hasKey && isEndpointOnCooldown(c.endpoint, hasApiKey = false)) {
+                skippedCooldown++
+                if (c.endpoint.contains("kilo.ai", ignoreCase = true)) {
+                    sawKiloLimit = true
+                }
+                sawAnyLimit = true
+                continue
+            }
+            attempts++
             try {
                 return fn(c) to c
             } catch (e: Exception) {
                 lastErr = e
+                val httpCode = (e as? HttpProviderException)?.code ?: 0
+                val inspectText = (e as? HttpProviderException)?.rawBody ?: e.message.orEmpty()
+                val isKilo = c.endpoint.contains("kilo.ai", ignoreCase = true)
+
+                if (isPromotionOrAccountLimit(inspectText, httpCode)) {
+                    sawAnyLimit = true
+                    if (isKilo) sawKiloLimit = true
+                    // Only put anonymous endpoints on host-wide cooldown; authenticated keys keep normal error reporting.
+                    if (!hasKey) {
+                        recordCooldown(c.endpoint, hasApiKey = false, durationMs = PROMOTION_COOLDOWN_MS)
+                    }
+                } else if (isShortWindowLimit(inspectText, httpCode)) {
+                    sawAnyLimit = true
+                    if (!hasKey) {
+                        recordCooldown(c.endpoint, hasApiKey = false, durationMs = FREE_WINDOW_COOLDOWN_MS)
+                    }
+                } else if (httpCode == 429) {
+                    sawAnyLimit = true
+                    if (isKilo && inspectText.contains("promotion", ignoreCase = true)) {
+                        sawKiloLimit = true
+                    }
+                }
             }
+        }
+
+        if (sawKiloLimit || (sawAnyLimit && (attempts == 0 || lastErr is HttpProviderException || lastErr?.message?.contains("429") == true))) {
+            throw buildFriendlyLimitError(sawKiloLimit)
+        }
+        if (skippedCooldown > 0 && attempts == 0) {
+            throw buildFriendlyLimitError(sawKiloLimit)
         }
         throw lastErr ?: RuntimeException("All providers failed")
     }
@@ -116,7 +292,10 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
             val primary = ProviderCatalog.findKilo(Prefs.getKiloModel(ctx))
             val key = Prefs.getKiloKey(ctx).ifBlank { null }
             val chain = if (key != null) listOf(primary) else ProviderCatalog.failoverChain(primary, requireVision = false)
-            val (res, used) = executeWithFailover(chain) { p ->
+            val (res, used) = executeWithFailover(
+                chain,
+                hasApiKeyFor = { p -> key != null && p.endpoint == ProviderCatalog.KILO_BASE }
+            ) { p ->
                 val k = if (p.endpoint == ProviderCatalog.KILO_BASE) key else p.apiKeyPlaceholder
                 openAiChat(
                     p.endpoint, k, p.id,
@@ -142,7 +321,7 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         }
         ProviderType.PHONE_LOCAL -> {
             val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
-            LocalPhoneEngine.generate(ctx, preset, "Answer briefly: $message")
+            LocalPhoneEngine.generate(ctx, preset, "Answer briefly: $message", deterministic = false)
         }
         ProviderType.OLLAMA -> {
             val url = Prefs.getVpsUrl(ctx)
@@ -174,7 +353,7 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
                 if (boxTable.isNotBlank()) append("BOXES: ").append(boxTable).append('\n')
                 if (extraNote.isNotBlank()) append(extraNote)
             }.trim()
-            val (act, raw, dt) = ollama.nextAction(
+            val (actions, raw, dt) = ollama.nextActions(
                 url,
                 Prefs.getModel(ctx),
                 Prefs.getThreads(ctx),
@@ -186,11 +365,18 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
                 combinedHint,
                 activeApp
             )
-            val actions = runCatching { ollama.parseActions(raw) }.getOrElse { listOf(act) }
             return ActionBatch(actions, raw, dt, Prefs.getModel(ctx))
         }
 
         val hideOpen = !gameMode && extraNote.contains("ALREADY", ignoreCase = true)
+
+        if (provider == ProviderType.PHONE_LOCAL) {
+            val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
+            val localPrompt = compactLocalPrompt(gameMode, hideOpen, goal, activeApp, boxTable, history, extraNote)
+            val (raw, dt) = LocalPhoneEngine.generate(ctx, preset, localPrompt, deterministic = true)
+            return ActionBatch(ollama.parseActions(raw), raw.take(140), dt, preset.label)
+        }
+
         val sys = systemPrompt(gameMode, hideOpen, gameProfile)
         val user = buildString {
             append("GOAL: ").append(goal)
@@ -200,12 +386,6 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
             if (uiHints.isNotBlank()) append("\nUI: ").append(uiHints)
             if (history.isNotEmpty()) append("\nRECENT: ").append(history.takeLast(4).joinToString("->"))
             if (extraNote.isNotBlank()) append("\nHINT: ").append(extraNote)
-        }
-
-        if (provider == ProviderType.PHONE_LOCAL) {
-            val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
-            val (raw, dt) = LocalPhoneEngine.generate(ctx, preset, "$sys\n\n$user\nJSON:")
-            return ActionBatch(ollama.parseActions(raw), raw.take(140), dt, preset.label)
         }
 
         val requireVision = jpegBytes != null && jpegBytes.isNotEmpty()
@@ -221,7 +401,11 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
             ProviderCatalog.failoverChain(primary, requireVision)
         }
 
-        val (batch, _) = executeWithFailover(chain, maxAttempts = 5) { p ->
+        val (batch, _) = executeWithFailover(
+            chain,
+            maxAttempts = 6,
+            hasApiKeyFor = { p -> kiloKey != null && p.endpoint == ProviderCatalog.KILO_BASE }
+        ) { p ->
             val key = if (p.endpoint == ProviderCatalog.KILO_BASE) kiloKey else p.apiKeyPlaceholder
             val img = if (p.supportsVision) jpegBytes else null
             val (raw, dt) = openAiChat(
@@ -271,7 +455,10 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
 
         val (code, raw) = respPair
         if (code !in 200..299) {
-            throw RuntimeException("HTTP $code ($model): ${raw.take(120)}")
+            throw HttpProviderException(code, model, endpoint, raw)
+        }
+        if (!raw.trimStart().startsWith("{")) {
+            throw RuntimeException("Non-JSON HTTP reply ($model)")
         }
         val obj = JSONObject(raw)
         val msg = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
@@ -311,7 +498,7 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         val rb = Request.Builder()
             .url(endpoint)
             .header("Content-Type", "application/json")
-            .header("User-Agent", "SkyDroid/3.1")
+            .header("User-Agent", "SkyDroid/3.4")
             .post(payload.toString().toRequestBody(jsonMedia))
         if (!bearerKey.isNullOrBlank()) {
             rb.header("Authorization", "Bearer $bearerKey")

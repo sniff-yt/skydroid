@@ -278,6 +278,17 @@ class MainActivity : AppCompatActivity() {
             svc.startAgent("Open Settings", fromIsland = false, goHomeIfInSelf = true)
         }
 
+        // Cute interactive Buddy preview right on the empty Chat screen!
+        findViewById<SkyDroidBuddyView?>(R.id.emptyBuddyPreview)?.let { preview ->
+            val cycle = listOf(BuddyMood.IDLE, BuddyMood.HAPPY, BuddyMood.GAME, BuddyMood.THINKING, BuddyMood.ACTING)
+            var idx = 0
+            TouchFeedback.attach(preview, 0.88f)
+            preview.setOnClickListener {
+                idx = (idx + 1) % cycle.size
+                preview.mood = cycle[idx]
+            }
+        }
+
         chipRunMode.setOnClickListener {
             sendAsAgent = !sendAsAgent
             chipRunMode.text = if (sendAsAgent) "Mode: Agent" else "Mode: Chat"
@@ -325,7 +336,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupModelProviders() {
         // 1) Keyless Cloud (10 verified non-local, non-VPS models)
         val keylessLabels = ProviderCatalog.KEYLESS_CLOUD_MODELS.map { "${it.label}  ·  ${it.badge}" }
-        spKeylessCloud.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, keylessLabels)
+        spKeylessCloud.adapter = darkSpinnerAdapter(keylessLabels)
         val kIdx = ProviderCatalog.KEYLESS_CLOUD_MODELS.indexOfFirst { it.id == Prefs.getKeylessModel(this) }.coerceAtLeast(0)
         spKeylessCloud.setSelection(kIdx)
         spKeylessCloud.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -356,7 +367,7 @@ class MainActivity : AppCompatActivity() {
 
         // 2) Kilo API (free keyless out of the box, optional API key)
         val kiloLabels = ProviderCatalog.KILO_MODELS.map { "${it.label}  ·  ${it.badge}" }
-        spKiloModel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, kiloLabels)
+        spKiloModel.adapter = darkSpinnerAdapter(kiloLabels)
         val klIdx = ProviderCatalog.KILO_MODELS.indexOfFirst { it.id == Prefs.getKiloModel(this) }.coerceAtLeast(0)
         spKiloModel.setSelection(klIdx)
         etKiloKey.setText(Prefs.getKiloKey(this))
@@ -388,7 +399,7 @@ class MainActivity : AppCompatActivity() {
 
         // 3) Local Phone AI (on-device MediaPipe .task — NOT VPS!)
         val phoneLabels = ProviderCatalog.PHONE_LOCAL_MODELS.map { "${it.label}  ·  ${it.sizeLabel}" }
-        spPhoneModel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, phoneLabels)
+        spPhoneModel.adapter = darkSpinnerAdapter(phoneLabels)
         val pIdx = ProviderCatalog.PHONE_LOCAL_MODELS.indexOfFirst { it.id == Prefs.getPhoneModel(this) }.coerceAtLeast(0)
         spPhoneModel.setSelection(pIdx)
         spPhoneModel.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -423,11 +434,7 @@ class MainActivity : AppCompatActivity() {
 
         // 4) Ollama VPS (10 verified self-hosted models)
         val savedModel = Prefs.getModel(this)
-        spKeylessModel.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            KeylessModels.ALL.map { it.displayName() }
-        )
+        spKeylessModel.adapter = darkSpinnerAdapter(KeylessModels.ALL.map { it.displayName() })
         val oIdx = KeylessModels.ALL.indexOfFirst { it.id.equals(savedModel, ignoreCase = true) }
         if (oIdx >= 0) spKeylessModel.setSelection(oIdx)
         spKeylessModel.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -453,7 +460,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSettings() {
-        spSpeed.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, speedLabels)
+        spSpeed.adapter = darkSpinnerAdapter(speedLabels)
         etThreads.setText(Prefs.getThreads(this).toString())
         spSpeed.setSelection(speeds.indexOf(Prefs.getSpeed(this)).coerceAtLeast(0))
 
@@ -516,7 +523,7 @@ class MainActivity : AppCompatActivity() {
         val gameLabels = listOf("Auto-Detect (by app or goal)") +
             GameKnowledge.ALL.map { "${it.name} · ${it.genre}" }
         val gameIds = listOf(GameKnowledge.AUTO_ID) + GameKnowledge.ALL.map { it.id }
-        spGameProfile.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, gameLabels)
+        spGameProfile.adapter = darkSpinnerAdapter(gameLabels)
         val gIdx = gameIds.indexOf(Prefs.getGameProfile(this)).coerceAtLeast(0)
         spGameProfile.setSelection(gIdx)
         spGameProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -528,27 +535,39 @@ class MainActivity : AppCompatActivity() {
             }
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
+        // Auto-save edits when leaving fields so nothing gets lost on tab switch
+        val saveOnBlur = View.OnFocusChangeListener { _, hasFocus -> if (!hasFocus) saveFields() }
+        etThreads.onFocusChangeListener = saveOnBlur
+        etMaxSteps.onFocusChangeListener = saveOnBlur
+        etKiloKey.onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) Prefs.setKiloKey(this, etKiloKey.text?.toString().orEmpty())
+        }
         updateGameHintText()
     }
+
+    private fun darkSpinnerAdapter(items: List<String>): ArrayAdapter<String> =
+        ArrayAdapter(this, R.layout.item_spinner_selected, items).apply {
+            setDropDownViewResource(R.layout.item_spinner_dropdown)
+        }
 
     private fun openTerminalDialog() {
         val dm = resources.displayMetrics
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(12))
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface_container_low))
+            setPadding(dp(18), dp(14), dp(18), dp(10))
         }
         val outTv = TextView(this).apply {
             typeface = android.graphics.Typeface.MONOSPACE
             textSize = 11.5f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
                 setColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface))
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(18).toFloat()
+                setStroke(1, ContextCompat.getColor(this@MainActivity, R.color.md_outline_variant))
             }
             text = "$ device\n" + DeviceTerminal.profileSummary(this@MainActivity, dm.widthPixels, dm.heightPixels, packageName) +
-                "\n\nType 'help' for read-only commands."
+                "\n\nTap a chip below or type 'help'."
         }
         val cmdEt = EditText(this).apply {
             hint = "battery | screen | games | getprop ro.product.model"
@@ -563,31 +582,67 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(8) }
         }
-        val runCmd = {
-            val c = cmdEt.text?.toString()?.trim().orEmpty()
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(outTv)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(210))
+        }
+        val runCmdText: (String) -> Unit = { rawCmd ->
+            val c = rawCmd.trim()
             if (c.isNotEmpty()) {
-                cmdEt.setText("")
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
                         DeviceTerminal.exec(this@MainActivity, c, dm.widthPixels, dm.heightPixels)
                     }
                     val prev = outTv.text.toString().takeLast(900)
                     outTv.text = "$prev\n\n$ $c\n$res"
+                    scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
                 }
             }
+        }
+        val runCmd = {
+            val c = cmdEt.text?.toString().orEmpty()
+            cmdEt.setText("")
+            runCmdText(c)
         }
         cmdEt.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
                 runCmd(); true
             } else false
         }
-        val scroll = android.widget.ScrollView(this).apply {
-            addView(outTv)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
+
+        // 1-tap quick command chips so mobile users never have to type common probes!
+        val chipScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
         }
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        for (probe in listOf("device", "battery", "memory", "screen", "games", "ime", "apps")) {
+            val pill = TextView(this).apply {
+                text = probe
+                textSize = 11.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_primary_container))
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = pillDrawable(ContextCompat.getColor(this@MainActivity, R.color.md_primary_container))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                TouchFeedback.attach(this, 0.92f)
+                setOnClickListener { runCmdText(probe) }
+            }
+            chipRow.addView(pill)
+        }
+        chipScroll.addView(chipRow)
+
         box.addView(scroll)
+        box.addView(chipScroll)
         box.addView(cmdEt)
         val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Device Terminal (Read-Only)")
@@ -599,6 +654,13 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Close", null)
             .create()
         dialog.show()
+        dialog.window?.setBackgroundDrawable(
+            GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface_container))
+                cornerRadius = dp(26).toFloat()
+                setStroke(1, ContextCompat.getColor(this@MainActivity, R.color.md_outline_variant))
+            }
+        )
         dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
             runCmd()
         }
@@ -654,9 +716,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectTab(tab: Int) {
         activeTab = tab
-        panelChat.visibility = if (tab == 0) View.VISIBLE else View.GONE
-        panelModels.visibility = if (tab == 1) View.VISIBLE else View.GONE
-        panelSetup.visibility = if (tab == 2) View.VISIBLE else View.GONE
+        val panels = listOf(panelChat, panelModels, panelSetup)
+        panels.forEachIndexed { idx, view ->
+            if (idx == tab) {
+                if (view.visibility != View.VISIBLE) {
+                    view.alpha = 0f
+                    view.visibility = View.VISIBLE
+                    view.animate().alpha(1f).setDuration(120L).start()
+                }
+            } else {
+                view.animate().cancel()
+                view.visibility = View.GONE
+            }
+        }
         refreshUI()
     }
 

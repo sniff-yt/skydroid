@@ -29,6 +29,12 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:spinnerStyle">@style/Widget.SkyDroid.Spinner</item>
+    </style>
+
+    <style name="Widget.SkyDroid.Spinner" parent="Widget.AppCompat.Spinner">
+        <item name="android:popupBackground">@drawable/bg_spinner_popup</item>
+        <item name="android:dropDownVerticalOffset">6dp</item>
     </style>
 
     <style name="Shape.RoundCard" parent="">

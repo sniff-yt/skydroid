@@ -15,7 +15,10 @@ import android.view.animation.OvershootInterpolator
  * WindowManager flags ALWAYS include FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE so this cursor
  * NEVER eats or blocks a single tap on the screen underneath.
  */
-class SkyDroidCursorView(context: Context) : View(context) {
+class SkyDroidCursorView @JvmOverloads constructor(
+    context: Context,
+    attrs: android.util.AttributeSet? = null
+) : View(context, attrs) {
 
     private var rippleProgress = 1f
     private var rippleAnim: ValueAnimator? = null

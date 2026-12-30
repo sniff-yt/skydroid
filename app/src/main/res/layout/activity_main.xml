@@ -75,7 +75,7 @@
             android:minWidth="0dp"
             android:paddingHorizontal="16dp"
             android:stateListAnimator="@null"
-            android:text="Start bar"
+            android:text="Buddy"
             android:textAllCaps="false"
             android:textColor="@color/md_on_primary_container"
             android:textSize="13sp"
@@ -173,6 +173,12 @@
                     android:gravity="center"
                     android:orientation="vertical"
                     android:paddingHorizontal="28dp">
+
+                    <com.skydroid.agent.SkyDroidBuddyView
+                        android:id="@+id/emptyBuddyPreview"
+                        android:layout_width="76dp"
+                        android:layout_height="76dp"
+                        android:layout_marginBottom="10dp" />
 
                     <TextView
                         android:layout_width="wrap_content"

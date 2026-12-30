@@ -8,6 +8,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class AgentAction(
@@ -110,7 +111,7 @@ NO thinking. Never output done. Output ONE JSON action:
         return models.first()
     }
 
-    /** Executes POST /api/chat with 1 automatic retry on transient HTTP 500/502/503 (common on Ollama cold load). */
+    /** Executes POST /api/chat with 1 automatic retry on transient HTTP 500/502/503/504 or IO glitch (common on Ollama cold load). */
     private fun postChatWithRetry(url: String, bodyStr: String): Pair<String, Long> {
         val t0 = System.currentTimeMillis()
         var lastErr = "Request failed"
@@ -126,18 +127,18 @@ NO thinking. Never output done. Output ONE JSON action:
                         return raw to (System.currentTimeMillis() - t0)
                     }
                     lastErr = "HTTP ${resp.code}: ${raw.take(160)}"
-                    if (attempt == 0 && resp.code in listOf(500, 502, 503)) {
+                    if (attempt == 0 && resp.code in listOf(500, 502, 503, 504)) {
                         Thread.sleep(600L)
                         return@use
                     }
                     throw RuntimeException(lastErr)
                 }
-            } catch (e: RuntimeException) {
-                if (attempt == 0 && (e.message?.startsWith("HTTP 50") == true)) {
-                    lastErr = e.message ?: lastErr
+            } catch (e: IOException) {
+                lastErr = e.message ?: "Network error"
+                if (attempt == 0) {
                     Thread.sleep(600L)
                 } else {
-                    throw e
+                    throw RuntimeException(lastErr, e)
                 }
             }
         }
@@ -264,11 +265,11 @@ NO thinking. Never output done. Output ONE JSON action:
     }
 
     /**
-     * Ultra-fast hybrid nextAction:
+     * Ultra-fast hybrid nextActions returning parsed burst list + truncated display raw + latency.
      * - When [jpegBytes] is null (App Mode with rich UI tree), runs text-only (~0.8s, 60x faster on CPU VPS!).
      * - When [jpegBytes] is provided (Game Mode or fallback), sends the AI-only annotated image.
      */
-    fun nextAction(
+    fun nextActions(
         vpsUrl: String,
         model: String,
         numThreads: Int,
@@ -279,7 +280,7 @@ NO thinking. Never output done. Output ONE JSON action:
         uiHints: String = "",
         extraNote: String = "",
         activeApp: String = ""
-    ): Triple<AgentAction, String, Long> {
+    ): Triple<List<AgentAction>, String, Long> {
         val base = Prefs.normalizeUrl(vpsUrl)
 
         val userPrompt = buildString {
@@ -324,7 +325,7 @@ NO thinking. Never output done. Output ONE JSON action:
             put("options", JSONObject().apply {
                 put("num_thread", numThreads.coerceIn(1, 32))
                 put("temperature", 0)
-                put("num_predict", 56)
+                put("num_predict", 96)
                 put("num_ctx", 2048)
             })
             put("messages", JSONArray().apply {
@@ -334,26 +335,107 @@ NO thinking. Never output done. Output ONE JSON action:
         }
 
         val (bodyStr, dt) = postChatWithRetry("$base/api/chat", payload.toString())
+        if (!bodyStr.trimStart().startsWith("{")) {
+            throw RuntimeException("Non-JSON server response: ${bodyStr.take(90)}")
+        }
         val msgObj = JSONObject(bodyStr).optJSONObject("message")
         val raw = msgObj?.optString("content").orEmpty()
             .ifBlank { msgObj?.optString("thinking").orEmpty() }
         if (raw.isBlank()) {
             throw RuntimeException("Empty model reply (try qwen3-vl:2b-instruct-q4_K_M)")
         }
-        return Triple(parseAction(raw), raw.take(140), dt)
+        return Triple(parseActions(raw), raw.take(140), dt)
+    }
+
+    fun nextAction(
+        vpsUrl: String,
+        model: String,
+        numThreads: Int,
+        gameMode: Boolean,
+        goal: String,
+        jpegBytes: ByteArray?,
+        history: List<String>,
+        uiHints: String = "",
+        extraNote: String = "",
+        activeApp: String = ""
+    ): Triple<AgentAction, String, Long> {
+        val (actions, raw, dt) = nextActions(
+            vpsUrl, model, numThreads, gameMode, goal, jpegBytes, history, uiHints, extraNote, activeApp
+        )
+        return Triple(actions.first(), raw, dt)
+    }
+
+    private fun JSONObject.strOrDefault(key: String, def: String): String {
+        if (!has(key) || isNull(key)) return def
+        val v = opt(key) ?: return def
+        val s = v.toString()
+        return if (s == "null") def else s
     }
 
     private fun JSONObject.numOrDefault(key: String, def: Float): Float {
         if (!has(key) || isNull(key)) return def
-        return when (val v = opt(key)) {
+        val f = when (val v = opt(key)) {
             is Number -> v.toFloat()
-            is String -> v.toFloatOrNull() ?: def
+            is String -> v.trim().toFloatOrNull() ?: def
             else -> def
         }
+        return if (f.isFinite()) f else def
+    }
+
+    private fun mapToAction(m: Map<String, String>): AgentAction {
+        fun num(key: String, def: Float): Float {
+            val f = m[key]?.trim()?.toFloatOrNull() ?: return def
+            return if (f.isFinite()) f else def
+        }
+        fun str(key: String, def: String = ""): String {
+            val v = m[key] ?: return def
+            return if (v == "null") def else v
+        }
+        val rawName = str("action", str("cmd", "")).lowercase().trim()
+        val boxNum = num("box", num("id", -1f)).toInt()
+        val fromB = num("from_box", num("fromBox", -1f)).toInt()
+        val toB = num("to_box", num("toBox", -1f)).toInt()
+        val inferred = when {
+            rawName.isNotEmpty() -> if (rawName == "box" && boxNum > 0) "tap" else rawName
+            boxNum > 0 -> "tap"
+            fromB > 0 && toB > 0 -> "swipe"
+            m.containsKey("x") && m.containsKey("y") -> "tap"
+            else -> "wait"
+        }
+        return AgentAction(
+            action = inferred,
+            x = num("x", 500f).coerceIn(0f, 1000f),
+            y = num("y", 500f).coerceIn(0f, 1000f),
+            x2 = num("x2", 500f).coerceIn(0f, 1000f),
+            y2 = num("y2", 250f).coerceIn(0f, 1000f),
+            text = str("text", str("value", str("cmd", ""))),
+            key = str("key", ""),
+            app = str("app", str("name", "")),
+            ms = num("ms", 350f).toLong().coerceIn(40L, 5000L),
+            count = num("count", 1f).toInt().coerceIn(1, 12),
+            note = str("note", ""),
+            box = boxNum,
+            fromBox = fromB,
+            toBox = toB
+        )
+    }
+
+    private fun hasActionSignal(m: Map<String, String>): Boolean {
+        val act = m["action"]?.trim().orEmpty()
+        if (act.isNotEmpty() && act != "null") return true
+        val cmd = m["cmd"]?.trim().orEmpty()
+        if (cmd.isNotEmpty() && cmd != "null") return true
+        val box = m["box"]?.toFloatOrNull() ?: m["id"]?.toFloatOrNull() ?: -1f
+        if (box > 0f) return true
+        val fromB = m["from_box"]?.toFloatOrNull() ?: m["fromBox"]?.toFloatOrNull() ?: -1f
+        val toB = m["to_box"]?.toFloatOrNull() ?: m["toBox"]?.toFloatOrNull() ?: -1f
+        if (fromB > 0f && toB > 0f) return true
+        if (m["x"]?.toFloatOrNull() != null && m["y"]?.toFloatOrNull() != null) return true
+        return false
     }
 
     private fun objectToAction(o: JSONObject): AgentAction {
-        val rawName = o.optString("action", o.optString("cmd", "wait")).lowercase().trim()
+        val rawName = o.strOrDefault("action", o.strOrDefault("cmd", "wait")).lowercase().trim()
         val boxNum = o.numOrDefault("box", o.numOrDefault("id", -1f)).toInt()
         val fromB = o.numOrDefault("from_box", o.numOrDefault("fromBox", -1f)).toInt()
         val toB = o.numOrDefault("to_box", o.numOrDefault("toBox", -1f)).toInt()
@@ -364,38 +446,221 @@ NO thinking. Never output done. Output ONE JSON action:
             y = o.numOrDefault("y", 500f).coerceIn(0f, 1000f),
             x2 = o.numOrDefault("x2", 500f).coerceIn(0f, 1000f),
             y2 = o.numOrDefault("y2", 250f).coerceIn(0f, 1000f),
-            text = o.optString("text", o.optString("value", o.optString("cmd", ""))),
-            key = o.optString("key", ""),
-            app = o.optString("app", o.optString("name", "")),
+            text = o.strOrDefault("text", o.strOrDefault("value", o.strOrDefault("cmd", ""))),
+            key = o.strOrDefault("key", ""),
+            app = o.strOrDefault("app", o.strOrDefault("name", "")),
             ms = o.numOrDefault("ms", 350f).toLong().coerceIn(40L, 5000L),
             count = o.numOrDefault("count", 1f).toInt().coerceIn(1, 12),
-            note = o.optString("note", ""),
+            note = o.strOrDefault("note", ""),
             box = boxNum,
             fromBox = fromB,
             toBox = toB
         )
     }
 
-    /** Parses either a single JSON action or a burst {"actions":[...]} array (max 6 actions). */
+    private fun normalizeQuotes(s: String): String = s
+        .replace('\u201C', '"')
+        .replace('\u201D', '"')
+        .replace('\u2018', '\'')
+        .replace('\u2019', '\'')
+
+    /** Removes trailing commas before '}' or ']' without mutating commas inside string literals. */
+    private fun stripTrailingCommas(s: String): String {
+        val out = StringBuilder(s.length)
+        var inStr = false
+        var quote = '"'
+        var escaped = false
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (inStr) {
+                out.append(c)
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == quote) {
+                    inStr = false
+                }
+            } else {
+                if (c == '"' || c == '\'') {
+                    inStr = true
+                    quote = c
+                    out.append(c)
+                } else if (c == ',') {
+                    var j = i + 1
+                    while (j < s.length && s[j].isWhitespace()) j++
+                    if (j < s.length && (s[j] == '}' || s[j] == ']')) {
+                        // Drop trailing comma
+                    } else {
+                        out.append(c)
+                    }
+                } else {
+                    out.append(c)
+                }
+            }
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun unescapeJsonStr(s: String): String {
+        if (!s.contains('\\')) return s
+        val out = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length) {
+                when (val n = s[i + 1]) {
+                    '"' -> out.append('"')
+                    '\'' -> out.append('\'')
+                    '\\' -> out.append('\\')
+                    'n' -> out.append('\n')
+                    'r' -> out.append('\r')
+                    't' -> out.append('\t')
+                    else -> out.append(n)
+                }
+                i += 2
+            } else {
+                out.append(c)
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    private val salvageKeys = setOf(
+        "action", "cmd", "box", "id", "from_box", "fromBox", "to_box", "toBox",
+        "x", "y", "x2", "y2", "text", "value", "key", "app", "name", "ms", "count", "note"
+    )
+
+    private val kvPairRegex = Regex(
+        """["']([A-Za-z_][A-Za-z0-9_]*)["']\s*:\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(-?\d+(?:\.\d+)?))"""
+    )
+
+    private fun salvageMap(segment: String): LinkedHashMap<String, String> {
+        val map = LinkedHashMap<String, String>()
+        for (match in kvPairRegex.findAll(segment)) {
+            val key = match.groupValues[1]
+            if (key !in salvageKeys) continue
+            val value = when {
+                match.groups[2] != null -> unescapeJsonStr(match.groupValues[2])
+                match.groups[3] != null -> unescapeJsonStr(match.groupValues[3])
+                else -> match.groupValues[4]
+            }
+            // Keep latest complete valid value for duplicate keys (e.g. "box":1,...,"box":1)
+            if (value.isNotEmpty() || !map.containsKey(key)) {
+                map[key] = value
+            }
+        }
+        return map
+    }
+
+    /** Extracts top-level balanced {...} objects inside [text] (tolerant to truncated tail). */
+    private fun extractBalancedObjects(text: String): List<String> {
+        val out = mutableListOf<String>()
+        var depth = 0
+        var start = -1
+        var inStr = false
+        var quote = '"'
+        var escaped = false
+        for (i in text.indices) {
+            val c = text[i]
+            if (inStr) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == quote) inStr = false
+                continue
+            }
+            if (c == '"' || c == '\'') {
+                inStr = true
+                quote = c
+            } else if (c == '{') {
+                if (depth == 0) start = i
+                depth++
+            } else if (c == '}') {
+                if (depth > 0) {
+                    depth--
+                    if (depth == 0 && start >= 0) {
+                        out.add(text.substring(start, i + 1))
+                        start = -1
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Parses either a single JSON action, a burst {"actions":[...]} array (max 6 actions),
+     * or salvages valid fields from truncated/duplicate-key/trailing-comma/single-quoted model output.
+     * Still throws RuntimeException("Non-JSON: ...") for plain prose or non-action JSON objects.
+     */
     fun parseActions(raw: String): List<AgentAction> {
         var cleaned = raw.replace(Regex("(?is)<think>.*?</think>"), "").trim()
         cleaned = cleaned.replace(Regex("(?i)^```(?:json)?\\s*|\\s*```$"), "").trim()
-        // Extract outermost JSON object (handles nested {"actions":[{...}]}!)
+        cleaned = normalizeQuotes(cleaned)
         val start = cleaned.indexOf('{')
-        val end = cleaned.lastIndexOf('}')
-        if (start < 0 || end <= start) {
+        if (start < 0) {
             throw RuntimeException("Non-JSON: ${raw.take(90)}")
         }
-        val o = JSONObject(cleaned.substring(start, end + 1))
-        val arr = o.optJSONArray("actions")
-        if (arr != null && arr.length() > 0) {
-            val out = mutableListOf<AgentAction>()
-            for (i in 0 until minOf(arr.length(), 6)) {
-                arr.optJSONObject(i)?.let { out.add(objectToAction(it)) }
+        val slice = cleaned.substring(start)
+        val sanitized = stripTrailingCommas(slice)
+
+        // 1) Try balanced JSON objects strictly first (handles nested {"actions":[...]} and trailing prose).
+        val end = sanitized.lastIndexOf('}')
+        if (end > 0) {
+            val candidate = sanitized.substring(0, end + 1)
+            val parsedObj = runCatching { JSONObject(candidate) }.getOrNull()
+            if (parsedObj != null) {
+                val arr = parsedObj.optJSONArray("actions")
+                if (arr != null && arr.length() > 0) {
+                    val out = mutableListOf<AgentAction>()
+                    for (i in 0 until minOf(arr.length(), 6)) {
+                        arr.optJSONObject(i)?.let { out.add(objectToAction(it)) }
+                    }
+                    if (out.isNotEmpty()) return out
+                }
+                val keys = parsedObj.keys()
+                val keyMap = LinkedHashMap<String, String>()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k in salvageKeys && !parsedObj.isNull(k)) {
+                        keyMap[k] = parsedObj.opt(k)?.toString().orEmpty()
+                    }
+                }
+                if (hasActionSignal(keyMap)) {
+                    return listOf(objectToAction(parsedObj))
+                }
             }
-            if (out.isNotEmpty()) return out
         }
-        return listOf(objectToAction(o))
+
+        // 2) Salvage burst array {"actions":[{...},{...} (even when truncated mid-object!).
+        val actionsArrIdx = Regex("""["']actions["']\s*:\s*\[""").find(sanitized)?.range?.last?.plus(1)
+        if (actionsArrIdx != null && actionsArrIdx < sanitized.length) {
+            val arrTail = sanitized.substring(actionsArrIdx)
+            val objs = extractBalancedObjects(arrTail)
+            val burst = objs.take(6).mapNotNull { seg ->
+                val m = salvageMap(seg)
+                if (hasActionSignal(m)) mapToAction(m) else null
+            }.toMutableList()
+            // Check if there is a truncated trailing object after the last '}'
+            val lastClose = arrTail.lastIndexOf('}')
+            val openAfter = if (lastClose >= 0) arrTail.indexOf('{', lastClose + 1) else arrTail.indexOf('{')
+            if (openAfter >= 0 && burst.size < 6) {
+                val m = salvageMap(arrTail.substring(openAfter))
+                if (hasActionSignal(m)) burst.add(mapToAction(m))
+            }
+            if (burst.isNotEmpty()) return burst
+        }
+
+        // 3) Salvage single object fields (handles missing '}', cut mid-key like "ms, duplicate keys, single quotes).
+        val salvaged = salvageMap(sanitized)
+        if (hasActionSignal(salvaged)) {
+            return listOf(mapToAction(salvaged))
+        }
+
+        throw RuntimeException("Non-JSON: ${raw.take(90)}")
     }
 
     fun parseAction(raw: String): AgentAction = parseActions(raw).first()

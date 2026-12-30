@@ -39,10 +39,14 @@ class MainActivityRobolectricTest {
         val btnTabModels = activity.findViewById<TextView>(R.id.btnTabModels)
         val btnTabSetup = activity.findViewById<TextView>(R.id.btnTabSetup)
 
-        // Default lands on Chat tab
+        // Default lands on Chat tab with interactive Buddy preview
         assertEquals(View.VISIBLE, panelChat.visibility)
         assertEquals(View.GONE, panelModels.visibility)
         assertEquals(View.GONE, panelSetup.visibility)
+        val preview = activity.findViewById<SkyDroidBuddyView>(R.id.emptyBuddyPreview)
+        assertEquals(BuddyMood.IDLE, preview.mood)
+        assertTrue(preview.performClick())
+        assertEquals(BuddyMood.HAPPY, preview.mood)
 
         // Switch to Models tab (Provider page)
         assertTrue(btnTabModels.performClick())

@@ -290,4 +290,162 @@ class SkyDroidUnitTest {
             server.close()
         }
     }
+
+    @Test
+    fun parseActions_salvagesTruncatedMidKeyDuplicateKeysAndTrailingCommas() {
+        // Exact real-world truncated output from SmolLM 135M / Qwen2.5 0.5B
+        val salvaged = client.parseActions("""{"box":1,"action":"rapid_tap","box":1,"count":10,"ms""")
+        assertEquals(1, salvaged.size)
+        assertEquals("rapid_tap", salvaged[0].action)
+        assertEquals(1, salvaged[0].box)
+        assertEquals(10, salvaged[0].count)
+
+        // Duplicate keys keep last valid value without throwing JSONException
+        val dup = client.parseAction("""{"box":1,"action":"tap","box":7,"ms":120}""")
+        assertEquals("tap", dup.action)
+        assertEquals(7, dup.box)
+        assertEquals(120L, dup.ms)
+
+        // Trailing comma + single quotes + smart quotes
+        val trailing = client.parseAction("""{'action':'tap','box':4,}""")
+        assertEquals("tap", trailing.action)
+        assertEquals(4, trailing.box)
+
+        // Smart quotes with leading brace
+        val smart = client.parseAction("{“action”:“swipe”,“from_box”:18,“to_box”:6,}")
+        assertEquals("swipe", smart.action)
+        assertEquals(18, smart.fromBox)
+        assertEquals(6, smart.toBox)
+
+        // Truncated burst array recovers complete objects + truncated trailing object
+        val burst = client.parseActions("""{"actions":[{"action":"tap","box":2},{"action":"rapid_tap","box":5,"count":4,"ms""")
+        assertEquals(2, burst.size)
+        assertEquals("tap", burst[0].action)
+        assertEquals(2, burst[0].box)
+        assertEquals("rapid_tap", burst[1].action)
+        assertEquals(5, burst[1].box)
+        assertEquals(4, burst[1].count)
+    }
+
+    @Test
+    fun parseActions_stillRejectsPlainProseAndNonActionJson() {
+        val badInputs = listOf(
+            "Sorry, I cannot do that.",
+            "I don't see any button to tap on this screen.",
+            """{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED","message":"Sign up"}}""",
+            """{"foo":"bar","baz":123}""",
+            ""
+        )
+        for (input in badInputs) {
+            var threw = false
+            try {
+                client.parseActions(input)
+            } catch (e: RuntimeException) {
+                threw = e.message?.startsWith("Non-JSON:") == true
+            }
+            assertTrue("Expected Non-JSON exception for: $input", threw)
+        }
+    }
+
+    @Test
+    fun promotionLimit_skipsRemainingKiloModelsAndFailsOverToNonKilo() {
+        AiClient.clearCooldowns()
+        try {
+            var now = 1_000_000L
+            val ai = AiClient(client, nowMs = { now })
+            val candidates = listOf(
+                CloudPreset("kilo-1", "Kilo 1", ProviderCatalog.KILO_BASE, null, false, "t"),
+                CloudPreset("kilo-2", "Kilo 2", ProviderCatalog.KILO_BASE, null, false, "t"),
+                CloudPreset("kilo-3", "Kilo 3", ProviderCatalog.KILO_BASE, null, false, "t"),
+                CloudPreset("gemma4:31b", "LLM7 Gemma", ProviderCatalog.LLM7_BASE, "unused", true, "t")
+            )
+            val triedTurn1 = mutableListOf<String>()
+            val (res1, used1) = ai.executeWithFailover(candidates, maxAttempts = 6) { c ->
+                triedTurn1.add(c.id)
+                if (c.endpoint == ProviderCatalog.KILO_BASE) {
+                    throw HttpProviderException(
+                        429,
+                        c.id,
+                        c.endpoint,
+                        """{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED","message":"Sign up for free to continue and explore 500 other models."}}"""
+                    )
+                }
+                "OK_LLM7"
+            }
+            assertEquals("OK_LLM7", res1)
+            assertEquals("gemma4:31b", used1.id)
+            // Must NOT waste round-trips on kilo-2 or kilo-3!
+            assertEquals(listOf("kilo-1", "gemma4:31b"), triedTurn1)
+            assertTrue(ai.isEndpointOnCooldown(ProviderCatalog.KILO_BASE, hasApiKey = false))
+            assertFalse(ai.isEndpointOnCooldown(ProviderCatalog.KILO_BASE, hasApiKey = true))
+
+            // Subsequent turn skips ALL anonymous Kilo models (0 Kilo calls)!
+            val triedTurn2 = mutableListOf<String>()
+            val (_, used2) = ai.executeWithFailover(candidates, maxAttempts = 6) { c ->
+                triedTurn2.add(c.id)
+                "OK_AGAIN"
+            }
+            assertEquals("gemma4:31b", used2.id)
+            assertEquals(listOf("gemma4:31b"), triedTurn2)
+
+            // Authenticated Kilo key immediately bypasses anonymous cooldown!
+            val triedAuth = mutableListOf<String>()
+            val (_, usedAuth) = ai.executeWithFailover(
+                candidates,
+                hasApiKeyFor = { it.endpoint == ProviderCatalog.KILO_BASE }
+            ) { c ->
+                triedAuth.add(c.id)
+                "OK_AUTH"
+            }
+            assertEquals("kilo-1", usedAuth.id)
+            assertEquals(listOf("kilo-1"), triedAuth)
+
+            // After 10 minutes, anonymous Kilo cooldown expires cleanly
+            now += AiClient.PROMOTION_COOLDOWN_MS + 1L
+            assertFalse(ai.isEndpointOnCooldown(ProviderCatalog.KILO_BASE, hasApiKey = false))
+        } finally {
+            AiClient.clearCooldowns()
+        }
+    }
+
+    @Test
+    fun allCloudModelsRateLimited_throwsCleanActionableMessageWithoutRawJson() {
+        AiClient.clearCooldowns()
+        try {
+            val ai = AiClient(client)
+            val candidates = listOf(
+                CloudPreset("kilo-1", "Kilo 1", ProviderCatalog.KILO_BASE, null, false, "t"),
+                CloudPreset("kilo-2", "Kilo 2", ProviderCatalog.KILO_BASE, null, false, "t"),
+                CloudPreset("openai-fast", "Pollinations", ProviderCatalog.POLLINATIONS_BASE, null, false, "t")
+            )
+            var thrown: RuntimeException? = null
+            try {
+                ai.executeWithFailover(candidates, maxAttempts = 6) { c ->
+                    if (c.endpoint == ProviderCatalog.KILO_BASE) {
+                        throw HttpProviderException(
+                            429,
+                            c.id,
+                            c.endpoint,
+                            """{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED","message":"Sign up for free"}}"""
+                        )
+                    } else {
+                        throw HttpProviderException(
+                            402,
+                            c.id,
+                            c.endpoint,
+                            """{"status":402,"error":{"code":"FREE_LIMIT","message":"Free limit reached: 1 reply every 45 seconds"}}"""
+                        )
+                    }
+                }
+            } catch (e: RuntimeException) {
+                thrown = e
+            }
+            assertEquals(AiClient.FRIENDLY_KILO_LIMIT_MSG, thrown?.message)
+            assertFalse(thrown?.message.orEmpty().contains("{"))
+            assertTrue(AiClient.isNonRetryableError(thrown?.message.orEmpty()))
+            assertTrue(ai.isEndpointOnCooldown(ProviderCatalog.POLLINATIONS_BASE, hasApiKey = false))
+        } finally {
+            AiClient.clearCooldowns()
+        }
+    }
 }
