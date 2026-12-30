@@ -91,13 +91,16 @@ Use open ONLY if the target app is not already the current APP. Otherwise tap th
 
     private val gameSystemPrompt = """
 Play this Android game using your AI-only virtual mouse & keyboard on the 0..1000 grid.
-NO thinking. Never output done. Output ONE JSON action:
+NO thinking. Never output done. NEVER single-tap the left joystick; use move (holds stick out) or move_jump.
+Output ONE JSON action:
+{"action":"move","dir":"up|down|left|right|up_left|up_right","ms":800}
+{"action":"move_jump","dir":"up","ms":800}
 {"action":"tap","x":820,"y":760}
 {"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
-{"action":"hold","x":200,"y":760,"ms":600}
-{"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":160}
-{"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":450}
-{"action":"key","key":"w|a|s|d|up|down|left|right|space|fire","ms":400}
+{"action":"hold","x":740,"y":580,"ms":800}
+{"action":"swipe","x":650,"y":450,"x2":820,"y2":450,"ms":220}
+{"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":500}
+{"action":"key","key":"space|e|f|w|a|s|d","ms":750}
 {"action":"wait","ms":150}
 """.trimIndent()
 
@@ -394,6 +397,11 @@ NO thinking. Never output done. Output ONE JSON action:
             return if (v == "null") def else v
         }
         val rawName = str("action", str("cmd", "")).lowercase().trim()
+        val normName = when (rawName) {
+            "walk", "run", "stick", "joystick" -> "move"
+            "jump_move", "run_jump", "walk_jump" -> "move_jump"
+            else -> rawName
+        }
         val boxNum = num("box", num("id", -1f)).toInt()
         val rawSub = num("sub_box", num("subBox", -1f)).toInt()
         val subB = if (rawSub > 0) rawSub.coerceIn(1, 9) else -1
@@ -401,12 +409,14 @@ NO thinking. Never output done. Output ONE JSON action:
         val toB = num("to_box", num("toBox", -1f)).toInt()
         val macroName = str("macro", "")
         val queryVal = str("query", "")
+        val keyVal = str("key", str("dir", str("direction", "")))
         val inferred = when {
-            rawName.isNotEmpty() -> if (rawName == "box" && boxNum > 0) "tap" else rawName
+            normName.isNotEmpty() -> if (normName == "box" && boxNum > 0) "tap" else normName
             boxNum > 0 -> "tap"
             fromB > 0 && toB > 0 -> "swipe"
             macroName.isNotEmpty() -> "macro"
             queryVal.isNotEmpty() -> "browse"
+            m.containsKey("dir") || m.containsKey("direction") -> "move"
             m.containsKey("x") && m.containsKey("y") -> "tap"
             else -> "wait"
         }
@@ -415,6 +425,7 @@ NO thinking. Never output done. Output ONE JSON action:
         } else {
             str("text", str("query", str("value", str("cmd", ""))))
         }
+        val defaultMs = if (inferred == "move" || inferred == "move_jump" || inferred == "key") 750f else 350f
         return AgentAction(
             action = inferred,
             x = num("x", 500f).coerceIn(0f, 1000f),
@@ -422,9 +433,9 @@ NO thinking. Never output done. Output ONE JSON action:
             x2 = num("x2", 500f).coerceIn(0f, 1000f),
             y2 = num("y2", 250f).coerceIn(0f, 1000f),
             text = textVal,
-            key = str("key", ""),
+            key = keyVal,
             app = str("app", str("name", "")),
-            ms = num("ms", 350f).toLong().coerceIn(40L, 5000L),
+            ms = num("ms", defaultMs).toLong().coerceIn(40L, 5000L),
             count = num("count", 1f).toInt().coerceIn(1, 12),
             note = str("note", ""),
             box = boxNum,
@@ -440,6 +451,8 @@ NO thinking. Never output done. Output ONE JSON action:
         if (act.isNotEmpty() && act != "null") return true
         val cmd = m["cmd"]?.trim().orEmpty()
         if (cmd.isNotEmpty() && cmd != "null") return true
+        val dirVal = m["dir"]?.trim().orEmpty().ifEmpty { m["direction"]?.trim().orEmpty() }
+        if (dirVal.isNotEmpty() && dirVal != "null") return true
         val box = m["box"]?.toFloatOrNull() ?: m["id"]?.toFloatOrNull() ?: -1f
         if (box > 0f) return true
         val subB = m["sub_box"]?.toFloatOrNull() ?: m["subBox"]?.toFloatOrNull() ?: -1f
@@ -457,6 +470,11 @@ NO thinking. Never output done. Output ONE JSON action:
 
     private fun objectToAction(o: JSONObject): AgentAction {
         val rawName = o.strOrDefault("action", o.strOrDefault("cmd", "wait")).lowercase().trim()
+        val normName = when (rawName) {
+            "walk", "run", "stick", "joystick" -> "move"
+            "jump_move", "run_jump", "walk_jump" -> "move_jump"
+            else -> rawName
+        }
         val boxNum = o.numOrDefault("box", o.numOrDefault("id", -1f)).toInt()
         val rawSub = o.numOrDefault("sub_box", o.numOrDefault("subBox", -1f)).toInt()
         val subB = if (rawSub > 0) rawSub.coerceIn(1, 9) else -1
@@ -464,12 +482,14 @@ NO thinking. Never output done. Output ONE JSON action:
         val toB = o.numOrDefault("to_box", o.numOrDefault("toBox", -1f)).toInt()
         val macroName = o.strOrDefault("macro", "")
         val queryVal = o.strOrDefault("query", "")
-        val actName = if (rawName == "box" && boxNum > 0) "tap" else rawName
+        val actName = if (normName == "box" && boxNum > 0) "tap" else normName
         val textVal = if (actName == "browse" && queryVal.isNotEmpty()) {
             queryVal
         } else {
             o.strOrDefault("text", o.strOrDefault("query", o.strOrDefault("value", o.strOrDefault("cmd", ""))))
         }
+        val keyVal = o.strOrDefault("key", o.strOrDefault("dir", o.strOrDefault("direction", "")))
+        val defaultMs = if (actName == "move" || actName == "move_jump" || actName == "key") 750f else 350f
         return AgentAction(
             action = actName,
             x = o.numOrDefault("x", 500f).coerceIn(0f, 1000f),
@@ -477,9 +497,9 @@ NO thinking. Never output done. Output ONE JSON action:
             x2 = o.numOrDefault("x2", 500f).coerceIn(0f, 1000f),
             y2 = o.numOrDefault("y2", 250f).coerceIn(0f, 1000f),
             text = textVal,
-            key = o.strOrDefault("key", ""),
+            key = keyVal,
             app = o.strOrDefault("app", o.strOrDefault("name", "")),
-            ms = o.numOrDefault("ms", 350f).toLong().coerceIn(40L, 5000L),
+            ms = o.numOrDefault("ms", defaultMs).toLong().coerceIn(40L, 5000L),
             count = o.numOrDefault("count", 1f).toInt().coerceIn(1, 12),
             note = o.strOrDefault("note", ""),
             box = boxNum,
@@ -563,7 +583,7 @@ NO thinking. Never output done. Output ONE JSON action:
 
     private val salvageKeys = setOf(
         "action", "cmd", "box", "id", "sub_box", "subBox", "from_box", "fromBox", "to_box", "toBox",
-        "x", "y", "x2", "y2", "text", "query", "value", "key", "app", "name", "macro", "ms", "count", "note"
+        "x", "y", "x2", "y2", "text", "query", "value", "key", "dir", "direction", "app", "name", "macro", "ms", "count", "note"
     )
 
     private val kvPairRegex = Regex(

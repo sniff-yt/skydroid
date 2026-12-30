@@ -166,15 +166,18 @@ class AiClient(
             append(
                 """
                 ZERO thinking. Never output done. If you see a PLAY/JOIN/START button, tap its exact center (x,y) FIRMLY once and wait 1500ms.
+                MOVEMENT: NEVER single-tap the left joystick! Use "move" (holds stick out) or "move_jump" (walk+jump). Use right-side "swipe" only to look/turn camera.
                 Output ONLY valid JSON:
+                {"action":"move","dir":"up|down|left|right|up_left|up_right","ms":800}
+                {"action":"move_jump","dir":"up","ms":800}
                 {"action":"tap","x":500,"y":650}
                 {"action":"tap","box":14}
                 {"actions":[{"action":"tap","box":14},{"action":"tap","box":18}]}
                 {"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
-                {"action":"hold","x":200,"y":760,"ms":500}
-                {"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":160}
-                {"action":"key","key":"w|a|s|d|space|e|f","ms":320}
-                {"action":"wait","ms":1500}
+                {"action":"hold","x":740,"y":580,"ms":800}
+                {"action":"swipe","x":650,"y":450,"x2":820,"y2":450,"ms":220}
+                {"action":"key","key":"space|e|f|w|a|s|d","ms":750}
+                {"action":"wait","ms":1200}
                 """.trimIndent()
             )
         }

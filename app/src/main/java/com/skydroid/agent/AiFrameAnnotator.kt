@@ -240,7 +240,7 @@ class AiFrameAnnotator {
         textPaint.textSize = (barH * 0.50f).coerceIn(8.5f, 11.5f)
         val keyHint = if (lastKey.isNotEmpty()) " $lastKey" else ""
         val label = if (gameMode) {
-            "KEYS[W A S D SPACE E F Q] | B1-${activeBoxes.size} (${lastX.toInt()},${lastY.toInt()})$keyHint"
+            "MOVE[UP/DN/LT/RT] KEYS[W A S D SPACE E F] | B1-${activeBoxes.size} (${lastX.toInt()},${lastY.toInt()})$keyHint"
         } else {
             "KEYS[TYPE BACK HOME ENTER] | B1-${activeBoxes.size} (${lastX.toInt()},${lastY.toInt()})$keyHint"
         }

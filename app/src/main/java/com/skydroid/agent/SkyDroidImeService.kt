@@ -8,6 +8,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -31,6 +33,7 @@ class SkyDroidImeService : InputMethodService() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeKeyRunnables = HashMap<Int, MutableList<Runnable>>()
 
     override fun onCreate() {
         super.onCreate()
@@ -38,6 +41,8 @@ class SkyDroidImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        activeKeyRunnables.clear()
         instance = null
         super.onDestroy()
     }
@@ -97,24 +102,64 @@ class SkyDroidImeService : InputMethodService() {
         }
     }
 
-    /** Sends a real Android KeyEvent DOWN (+ optional hold) + UP directly to the active app/game! */
+    /** Sends real SOURCE_KEYBOARD KeyEvent DOWN (+ hold repeats) + UP directly to the active app/game! */
     fun sendKey(keyName: String, holdMs: Long = 90L): Boolean {
         val keyCode = mapKeyCode(keyName) ?: return false
         val ic = currentInputConnection ?: return false
+        val source = if (keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) {
+            InputDevice.SOURCE_DPAD or InputDevice.SOURCE_KEYBOARD
+        } else {
+            InputDevice.SOURCE_KEYBOARD
+        }
         return try {
+            activeKeyRunnables.remove(keyCode)?.forEach { mainHandler.removeCallbacks(it) }
             val downTime = SystemClock.uptimeMillis()
-            val down = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0)
+            val down = KeyEvent(
+                downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0,
+                0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source
+            )
             val sentDown = ic.sendKeyEvent(down)
-            val upDelay = holdMs.coerceIn(30L, 1200L)
-            mainHandler.postDelayed({
+            if (!sentDown) return false
+
+            val tasks = mutableListOf<Runnable>()
+            val totalHold = holdMs.coerceIn(30L, 2500L)
+            val repeatStep = 65L
+            var elapsed = repeatStep
+            var repeatCount = 1
+            while (elapsed < totalHold) {
+                val rCount = repeatCount
+                val tick = Runnable {
+                    runCatching {
+                        val now = SystemClock.uptimeMillis()
+                        currentInputConnection?.sendKeyEvent(
+                            KeyEvent(
+                                downTime, now, KeyEvent.ACTION_DOWN, keyCode, rCount,
+                                0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source
+                            )
+                        )
+                    }
+                }
+                tasks.add(tick)
+                mainHandler.postDelayed(tick, elapsed)
+                elapsed += repeatStep
+                repeatCount++
+            }
+            val upTask = Runnable {
+                activeKeyRunnables.remove(keyCode)
                 runCatching {
                     val now = SystemClock.uptimeMillis()
                     currentInputConnection?.sendKeyEvent(
-                        KeyEvent(downTime, now, KeyEvent.ACTION_UP, keyCode, 0)
+                        KeyEvent(
+                            downTime, now, KeyEvent.ACTION_UP, keyCode, 0,
+                            0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source
+                        )
                     )
                 }
-            }, upDelay)
-            sentDown
+            }
+            tasks.add(upTask)
+            activeKeyRunnables[keyCode] = tasks
+            mainHandler.postDelayed(upTask, totalHold)
+            true
         } catch (_: Exception) {
             false
         }

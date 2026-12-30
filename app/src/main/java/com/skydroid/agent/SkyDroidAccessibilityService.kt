@@ -65,7 +65,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
         val MENU_PLAY_LABELS: Set<String> = setOf("play", "join", "start")
         private val INTERACTIVE_ACTIONS: Set<String> = setOf(
-            "tap", "double_tap", "rapid_tap", "long_press", "hold", "swipe", "dual", "key"
+            "tap", "double_tap", "rapid_tap", "long_press", "hold", "swipe", "dual", "key", "move", "move_jump"
         )
 
         /** Matches concise menu launch button labels such as "Play", "JOIN", or "Start" (never "Play Store"). */
@@ -73,6 +73,29 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             if (raw == null) return false
             val norm = raw.toString().trim().replace(Regex("\\s+"), " ").lowercase()
             return norm in MENU_PLAY_LABELS
+        }
+
+        /** Maps cardinal/diagonal movement strings (WASD, arrows, forward/back, combos) to unit (dx, dy). */
+        fun parseMoveVector(rawDir: String): Pair<Float, Float>? {
+            val d = 0.70710677f
+            return when (rawDir.trim().lowercase().replace('-', '_').replace(' ', '_')) {
+                "w", "up", "forward", "fwd", "north" -> 0f to -1f
+                "s", "down", "back", "backward", "south" -> 0f to 1f
+                "a", "left", "west" -> -1f to 0f
+                "d", "right", "east" -> 1f to 0f
+                "w+a", "a+w", "wa", "up_left", "upleft", "nw", "forward_left" -> -d to -d
+                "w+d", "d+w", "wd", "up_right", "upright", "ne", "forward_right" -> d to -d
+                "s+a", "a+s", "sa", "down_left", "downleft", "sw", "back_left" -> -d to d
+                "s+d", "d+s", "sd", "down_right", "downright", "se", "back_right" -> d to d
+                else -> null
+            }
+        }
+
+        /** Detects when a Game Mode swipe starts on the left virtual thumbstick zone so we push-and-hold properly. */
+        fun isStickDragInGame(nx1: Float, ny1: Float, nx2: Float, ny2: Float): Boolean {
+            if (nx1 !in 20f..400f || ny1 !in 460f..980f) return false
+            val dist = kotlin.math.hypot((nx2 - nx1).toDouble(), (ny2 - ny1).toDouble())
+            return dist in 18.0..320.0
         }
     }
 
@@ -143,8 +166,12 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private var lastWebGuideNote = ""
     private var lastTapPx = -1000f
     private var lastTapPy = -1000f
+    private data class KeyResult(val ok: Boolean, val label: String)
+
     private var sameTapStreak = 0
     private var lastTapNoChange = false
+    private var stickNoChangeStreak = 0
+    private var lastActionWasStickMove = false
     private var lastActionBadge = ""
     private var isExpanded = false
     private var lastScreenshotAt = 0L
@@ -937,6 +964,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         lastTapPy = -1000f
         sameTapStreak = 0
         lastTapNoChange = false
+        stickNoChangeStreak = 0
+        lastActionWasStickMove = false
         lastActionBadge = ""
         setStatus(reason, running = false)
         if (wasRunning) {
@@ -1041,6 +1070,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         lastTapPy = -1000f
         sameTapStreak = 0
         lastTapNoChange = false
+        stickNoChangeStreak = 0
+        lastActionWasStickMove = false
         lastActionBadge = ""
         screenshotGapMs = 900L
         updateOverlayFlags(focusable = false, keepScreenOn = true)
@@ -1176,6 +1207,11 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         if (diffResult != null) {
                             lastTapNoChange = !diffResult.changed
                             lastActionBadge = diffResult.badge
+                            if (diffResult.changed) {
+                                stickNoChangeStreak = 0
+                            } else if (lastActionWasStickMove) {
+                                stickNoChangeStreak++
+                            }
                         }
                     }
 
@@ -1302,6 +1338,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     val summaries = mutableListOf<String>()
                     var doneNote: String? = null
                     var executedInteractive = false
+                    lastActionWasStickMove = false
                     for ((idx, act) in batch.actions.withIndex()) {
                         if (!isActive) break
                         if (act.action in INTERACTIVE_ACTIONS) executedInteractive = true
@@ -1706,11 +1743,35 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             val y1 = toScreenY(ny1)
             val x2 = toScreenX(nx2)
             val y2 = toScreenY(ny2)
-            moveVirtualCursor(x1, y1, ripple = false)
-            val ok = dispatchSwipe(x1, y1, x2, y2, act.ms.coerceIn(100L, 1200L))
-            moveVirtualCursor(x2, y2, ripple = true)
-            lastActionBadge = if (ok) "OK" else "FAIL"
-            if (ok) "swipe" else "swipe_FAIL"
+            val asStickDrag = activeGameMode && isStickDragInGame(nx1, ny1, nx2, ny2)
+            if (asStickDrag) {
+                lastActionWasStickMove = true
+                moveVirtualCursor(x2, y2, ripple = true, waitGlide = false)
+                val holdMs = act.ms.coerceIn(480L, 2500L)
+                val ok = dispatchJoystickHold(x1, y1, x2, y2, holdMs)
+                lastActionBadge = if (ok) "OK" else "FAIL"
+                if (ok) "stick_drag ${holdMs}ms" else "stick_drag_FAIL"
+            } else {
+                moveVirtualCursor(x1, y1, ripple = false)
+                val ok = dispatchSwipe(x1, y1, x2, y2, act.ms.coerceIn(100L, 1200L))
+                moveVirtualCursor(x2, y2, ripple = true)
+                lastActionBadge = if (ok) "OK" else "FAIL"
+                if (ok) "swipe" else "swipe_FAIL"
+            }
+        }
+        "move" -> {
+            val dir = act.key.ifBlank { act.text }.ifBlank { "up" }.lowercase().trim()
+            annotator.recordKey(dir)
+            val res = pressVirtualKey(dir, act.ms.coerceIn(450L, 2800L), targetRoot)
+            lastActionBadge = if (res.ok) "OK" else "FAIL"
+            res.label
+        }
+        "move_jump" -> {
+            val dir = act.key.ifBlank { act.text }.ifBlank { "up" }.lowercase().trim()
+            annotator.recordKey("$dir+JUMP")
+            val res = moveAndJump(dir, act.ms.coerceIn(480L, 2600L))
+            lastActionBadge = if (res.ok) "OK" else "FAIL"
+            res.label
         }
         "dual" -> {
             annotator.recordTap(act.x2, act.y2)
@@ -1769,9 +1830,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         "key" -> {
             val k = act.key.lowercase().trim()
             annotator.recordKey(k)
-            val usedIme = pressVirtualKey(k, act.ms.coerceIn(120L, 1500L), targetRoot)
-            lastActionBadge = "OK"
-            if (usedIme) "ime_key($k)" else "key($k)"
+            val res = pressVirtualKey(k, act.ms.coerceIn(180L, 2800L), targetRoot)
+            lastActionBadge = if (res.ok) "OK" else "FAIL"
+            res.label
         }
         "open" -> {
             val targetPkg = withContext(Dispatchers.IO) { resolveAppPackage(act.app) }
@@ -1891,6 +1952,138 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         return dispatchGestureSafe(GestureDescription.Builder().addStroke(stroke).build())
     }
 
+    /**
+     * Pushes a virtual thumbstick quickly out of its deadzone (85ms) and then HOLDS it pinned
+     * at full deflection using Android's continueStroke API — ZERO premature ACTION_UP!
+     */
+    private suspend fun dispatchJoystickHold(
+        x1: Float, y1: Float, x2: Float, y2: Float, holdMs: Long
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        val sx = x1.coerceIn(2f, (screenW - 3).toFloat())
+        val sy = y1.coerceIn(2f, (screenH - 3).toFloat())
+        val ex = x2.coerceIn(2f, (screenW - 3).toFloat())
+        val ey = y2.coerceIn(2f, (screenH - 3).toFloat())
+        val epsX = if (ex > screenW - 6f) -0.5f else 0.5f
+        val epsY = if (ey > screenH - 6f) -0.5f else 0.5f
+        val pushDur = 85L
+        val holdDur = holdMs.coerceIn(220L, 3500L)
+
+        val pushPath = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val pushStroke = GestureDescription.StrokeDescription(pushPath, 0L, pushDur, true)
+        val pushGesture = GestureDescription.Builder().addStroke(pushStroke).build()
+
+        val holdCallback = object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                if (cont.isActive) cont.resume(true)
+            }
+            override fun onCancelled(g: GestureDescription?) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+        val pushCallback = object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                if (!cont.isActive) return
+                val holdPath = Path().apply {
+                    moveTo(ex, ey)
+                    lineTo(ex + epsX, ey + epsY)
+                }
+                val acceptedHold = try {
+                    val holdStroke = pushStroke.continueStroke(holdPath, 0L, holdDur, false)
+                    dispatchGesture(
+                        GestureDescription.Builder().addStroke(holdStroke).build(),
+                        holdCallback,
+                        mainHandler
+                    )
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (!acceptedHold && cont.isActive) cont.resume(false)
+            }
+            override fun onCancelled(g: GestureDescription?) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+        val acceptedPush = try {
+            dispatchGesture(pushGesture, pushCallback, mainHandler)
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!acceptedPush && cont.isActive) cont.resume(false)
+    }
+
+    /** Simultaneous 2-finger gesture: push & hold virtual thumbstick while tapping Jump! */
+    private suspend fun dispatchMoveAndJump(
+        x1: Float, y1: Float, x2: Float, y2: Float,
+        jx: Float, jy: Float, holdMs: Long
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        val sx = x1.coerceIn(2f, (screenW - 3).toFloat())
+        val sy = y1.coerceIn(2f, (screenH - 3).toFloat())
+        val ex = x2.coerceIn(2f, (screenW - 3).toFloat())
+        val ey = y2.coerceIn(2f, (screenH - 3).toFloat())
+        val cjx = jx.coerceIn(2f, (screenW - 3).toFloat())
+        val cjy = jy.coerceIn(2f, (screenH - 3).toFloat())
+        val epsX = if (ex > screenW - 6f) -0.5f else 0.5f
+        val epsY = if (ey > screenH - 6f) -0.5f else 0.5f
+        val pushDur = 85L
+        val holdDur = holdMs.coerceIn(280L, 3200L)
+
+        val pushPath = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val pushStroke = GestureDescription.StrokeDescription(pushPath, 0L, pushDur, true)
+        val pushGesture = GestureDescription.Builder().addStroke(pushStroke).build()
+
+        val holdCallback = object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                if (cont.isActive) cont.resume(true)
+            }
+            override fun onCancelled(g: GestureDescription?) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+        val pushCallback = object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                if (!cont.isActive) return
+                val holdPath = Path().apply {
+                    moveTo(ex, ey)
+                    lineTo(ex + epsX, ey + epsY)
+                }
+                val jumpPath = Path().apply {
+                    moveTo(cjx, cjy)
+                    lineTo(cjx + 1f, cjy + 1f)
+                }
+                val acceptedHold = try {
+                    val holdStroke = pushStroke.continueStroke(holdPath, 0L, holdDur, false)
+                    val jumpStroke = GestureDescription.StrokeDescription(jumpPath, 100L, 76L)
+                    dispatchGesture(
+                        GestureDescription.Builder()
+                            .addStroke(holdStroke)
+                            .addStroke(jumpStroke)
+                            .build(),
+                        holdCallback,
+                        mainHandler
+                    )
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (!acceptedHold && cont.isActive) cont.resume(false)
+            }
+            override fun onCancelled(g: GestureDescription?) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+        val acceptedPush = try {
+            dispatchGesture(pushGesture, pushCallback, mainHandler)
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!acceptedPush && cont.isActive) cont.resume(false)
+    }
+
     private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
         val p = Path().apply {
             moveTo(x1.coerceIn(2f, (screenW - 3).toFloat()), y1.coerceIn(2f, (screenH - 3).toFloat()))
@@ -1961,86 +2154,181 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
-    /** Sends real OS KeyEvent via SkyDroidImeService first; falls back to calibrated game joystick/HUD touch. */
-    private suspend fun pressVirtualKey(key: String, holdMs: Long, targetRoot: AccessibilityNodeInfo?): Boolean {
-        // Real OS keyboard path (Android genuinely sees KeyEvents!)
-        if (key != "back" && key != "home" && key != "recents" && key != "notifications") {
-            val ime = SkyDroidImeService.instance
-            if (ime != null && ime.sendKey(key, holdMs)) {
-                return true
+    private data class HudCoords(
+        val stickNx: Float, val stickNy: Float,
+        val jumpNx: Float, val jumpNy: Float,
+        val fireNx: Float, val fireNy: Float,
+        val playNx: Float, val playNy: Float
+    )
+
+    private fun resolveHudCoords(): HudCoords {
+        val gp = activeGameProfile
+        val gameId = gp?.id.orEmpty()
+        val stickCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "stick") }.getOrNull() else null
+        val jumpCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "jump") }.getOrNull() else null
+        val fireCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "fire") }.getOrNull() else null
+        val playCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "play") }.getOrNull() else null
+        return HudCoords(
+            stickNx = stickCal?.first ?: gp?.stickX ?: 180f,
+            stickNy = stickCal?.second ?: gp?.stickY ?: 750f,
+            jumpNx = jumpCal?.first ?: gp?.jumpX ?: 870f,
+            jumpNy = jumpCal?.second ?: gp?.jumpY ?: 760f,
+            fireNx = fireCal?.first ?: gp?.fireX ?: 780f,
+            fireNy = fireCal?.second ?: gp?.fireY ?: 640f,
+            playNx = playCal?.first ?: 500f,
+            playNy = playCal?.second ?: 720f
+        )
+    }
+
+    private suspend fun moveAndJump(dir: String, holdMs: Long): KeyResult {
+        val vec = parseMoveVector(dir) ?: (0f to -1f)
+        val hud = resolveHudCoords()
+        val sx = toScreenX(hud.stickNx)
+        val sy = toScreenY(hud.stickNy)
+        val jx = toScreenX(hud.jumpNx)
+        val jy = toScreenY(hud.jumpNy)
+        val r = (0.145f * screenW.coerceAtMost(screenH)).coerceIn(85f, 240f)
+        val ex = (sx + vec.first * r).coerceIn(4f, (screenW - 5).toFloat())
+        val ey = (sy + vec.second * r).coerceIn(4f, (screenH - 5).toFloat())
+        val endNx = (ex * 1000f / screenW.coerceAtLeast(1)).coerceIn(0f, 1000f)
+        val endNy = (ey * 1000f / screenH.coerceAtLeast(1)).coerceIn(0f, 1000f)
+        annotator.recordSwipe(hud.stickNx, hud.stickNy, endNx, endNy)
+        moveVirtualCursor(ex, ey, ripple = true, waitGlide = false)
+        lastActionWasStickMove = true
+        val ok = dispatchMoveAndJump(sx, sy, ex, ey, jx, jy, holdMs)
+        return if (ok) {
+            KeyResult(true, "move_jump($dir ${holdMs}ms)")
+        } else {
+            // Fallback to sequential move then jump if device rejects simultaneous multi-stroke
+            val mOk = dispatchJoystickHold(sx, sy, ex, ey, holdMs)
+            val jOk = dispatchTap(jx, jy, 76L)
+            KeyResult(mOk || jOk, if (mOk || jOk) "move_jump_seq($dir)" else "move_jump_FAIL($dir)")
+        }
+    }
+
+    /**
+     * Game-aware smart routing:
+     * - System keys (back/home/recents/notifications) use Accessibility global actions.
+     * - In Game Mode with NO text field focused, movement/action keys use TRUE push-and-HOLD
+     *   virtual thumbstick touch FIRST (mobile games like Roblox/Minecraft/Poppy ignore IME
+     *   InputConnection KeyEvents even when sendKeyEvent returns true!). If 2 consecutive stick
+     *   moves show NO_CHANGE, Auto mode falls back to real SOURCE_KEYBOARD IME keys.
+     * - In App Mode or when a text field is focused, real SkyDroidImeService KeyEvents run first.
+     */
+    private suspend fun pressVirtualKey(key: String, holdMs: Long, targetRoot: AccessibilityNodeInfo?): KeyResult {
+        when (key) {
+            "back", "escape", "esc" -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_BACK)
+                return KeyResult(ok, if (ok) "key(back)" else "key_FAIL(back)")
+            }
+            "home" -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_HOME)
+                return KeyResult(ok, if (ok) "key(home)" else "key_FAIL(home)")
+            }
+            "recents", "overview" -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_RECENTS)
+                return KeyResult(ok, if (ok) "key(recents)" else "key_FAIL(recents)")
+            }
+            "notifications" -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+                return KeyResult(ok, if (ok) "key(notifications)" else "key_FAIL(notifications)")
             }
         }
-        if (activeGameMode) {
-            val gp = activeGameProfile
-            val gameId = gp?.id.orEmpty()
-            val stickCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "stick") }.getOrNull() else null
-            val jumpCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "jump") }.getOrNull() else null
-            val fireCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "fire") }.getOrNull() else null
-            val playCal = if (gameId.isNotEmpty()) runCatching { HudCalibrator.getOverride(this, gameId, "play") }.getOrNull() else null
 
-            val stickNx = stickCal?.first ?: gp?.stickX ?: 180f
-            val stickNy = stickCal?.second ?: gp?.stickY ?: 750f
-            val jumpNx = jumpCal?.first ?: gp?.jumpX ?: 870f
-            val jumpNy = jumpCal?.second ?: gp?.jumpY ?: 760f
-            val fireNx = fireCal?.first ?: gp?.fireX ?: 780f
-            val fireNy = fireCal?.second ?: gp?.fireY ?: 640f
-            val playNx = playCal?.first ?: 500f
-            val playNy = playCal?.second ?: 720f
+        val hasEditableFocus = findEditableNode(targetRoot) != null
+        val moveVec = parseMoveVector(key)
+        val isGameActionKey = moveVec != null || key in setOf("space", "jump", "fire", "attack", "e", "f", "play", "start")
 
-            val sx = toScreenX(stickNx)
-            val sy = toScreenY(stickNy)
-            val jx = toScreenX(jumpNx)
-            val jy = toScreenY(jumpNy)
-            val fx = toScreenX(fireNx)
-            val fy = toScreenY(fireNy)
-            val r = 0.13f * screenW.coerceAtMost(screenH)
+        if (activeGameMode && !hasEditableFocus && isGameActionKey) {
+            // If 2 consecutive virtual-stick moves produced NO_CHANGE, try real OS SOURCE_KEYBOARD keys first!
+            if (moveVec != null && stickNoChangeStreak >= 2) {
+                stickNoChangeStreak = 0
+                val ime = SkyDroidImeService.instance
+                if (ime != null && ime.sendKey(key, holdMs)) {
+                    return KeyResult(true, "ime_key($key ${holdMs}ms)")
+                }
+            }
+
+            val hud = resolveHudCoords()
+            val sx = toScreenX(hud.stickNx)
+            val sy = toScreenY(hud.stickNy)
+            val jx = toScreenX(hud.jumpNx)
+            val jy = toScreenY(hud.jumpNy)
+            val fx = toScreenX(hud.fireNx)
+            val fy = toScreenY(hud.fireNy)
+            val baseR = (0.145f * screenW.coerceAtMost(screenH)).coerceIn(85f, 240f)
+            if (moveVec != null) {
+                val stickHold = holdMs.coerceIn(450L, 2800L)
+                val ex = (sx + moveVec.first * baseR).coerceIn(4f, (screenW - 5).toFloat())
+                val ey = (sy + moveVec.second * baseR).coerceIn(4f, (screenH - 5).toFloat())
+                val endNx = (ex * 1000f / screenW.coerceAtLeast(1)).coerceIn(0f, 1000f)
+                val endNy = (ey * 1000f / screenH.coerceAtLeast(1)).coerceIn(0f, 1000f)
+                annotator.recordSwipe(hud.stickNx, hud.stickNy, endNx, endNy)
+                moveVirtualCursor(ex, ey, ripple = true, waitGlide = false)
+                lastActionWasStickMove = true
+                val ok = dispatchJoystickHold(sx, sy, ex, ey, stickHold)
+                return KeyResult(ok, if (ok) "stick($key ${stickHold}ms)" else "stick_FAIL($key)")
+            }
             when (key) {
-                "w", "up" -> { annotator.recordSwipe(stickNx, stickNy, stickNx, (stickNy - 130f).coerceIn(0f, 1000f)); moveVirtualCursor(sx, sy - r, ripple = true); dispatchSwipe(sx, sy, sx, sy - r, holdMs); return false }
-                "s", "down" -> { annotator.recordSwipe(stickNx, stickNy, stickNx, (stickNy + 130f).coerceIn(0f, 1000f)); moveVirtualCursor(sx, sy + r, ripple = true); dispatchSwipe(sx, sy, sx, sy + r, holdMs); return false }
-                "a", "left" -> { annotator.recordSwipe(stickNx, stickNy, (stickNx - 110f).coerceIn(0f, 1000f), stickNy); moveVirtualCursor(sx - r, sy, ripple = true); dispatchSwipe(sx, sy, sx - r, sy, holdMs); return false }
-                "d", "right" -> { annotator.recordSwipe(stickNx, stickNy, (stickNx + 110f).coerceIn(0f, 1000f), stickNy); moveVirtualCursor(sx + r, sy, ripple = true); dispatchSwipe(sx, sy, sx + r, sy, holdMs); return false }
-                "space", "jump" -> { annotator.recordTap(jumpNx, jumpNy); moveVirtualCursor(jx, jy, ripple = true); dispatchTap(jx, jy, 68L); return false }
-                "fire", "attack", "e", "f" -> { annotator.recordTap(fireNx, fireNy); moveVirtualCursor(fx, fy, ripple = true); dispatchTap(fx, fy, holdMs.coerceIn(58L, 500L)); return false }
+                "space", "jump" -> {
+                    annotator.recordTap(hud.jumpNx, hud.jumpNy)
+                    moveVirtualCursor(jx, jy, ripple = true, waitGlide = false)
+                    val ok = dispatchTap(jx, jy, 78L)
+                    return KeyResult(ok, if (ok) "jump" else "jump_FAIL")
+                }
+                "fire", "attack", "e", "f" -> {
+                    annotator.recordTap(hud.fireNx, hud.fireNy)
+                    moveVirtualCursor(fx, fy, ripple = true, waitGlide = false)
+                    val ok = dispatchTap(fx, fy, holdMs.coerceIn(68L, 600L))
+                    return KeyResult(ok, if (ok) "action($key)" else "action_FAIL($key)")
+                }
                 "play", "start" -> {
                     val menuBtn = findMenuActionNode(targetRoot)
                     if (menuBtn != null && runCatching { menuBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) {
-                        return false
+                        return KeyResult(true, "play_node")
                     }
-                    val plx = toScreenX(playNx)
-                    val ply = toScreenY(playNy)
-                    annotator.recordTap(playNx, playNy)
-                    moveVirtualCursor(plx, ply, ripple = true)
-                    dispatchTap(plx, ply, 110L)
-                    return false
+                    val plx = toScreenX(hud.playNx)
+                    val ply = toScreenY(hud.playNy)
+                    annotator.recordTap(hud.playNx, hud.playNy)
+                    moveVirtualCursor(plx, ply, ripple = true, waitGlide = false)
+                    val ok = dispatchTap(plx, ply, 110L)
+                    return KeyResult(ok, if (ok) "play" else "play_FAIL")
                 }
             }
         }
+
+        // App Mode, focused text field, or non-movement typing keys -> real OS keyboard IME first!
+        val ime = SkyDroidImeService.instance
+        if (ime != null && ime.sendKey(key, holdMs)) {
+            return KeyResult(true, "ime_key($key)")
+        }
         when (key) {
-            "back", "escape", "esc" -> performGlobalAction(GLOBAL_ACTION_BACK)
-            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
-            "recents", "overview" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-            "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-            "enter", "return" -> findEditableNode(targetRoot)?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            "enter", "return" -> {
+                val ok = findEditableNode(targetRoot)?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true
+                return KeyResult(ok, if (ok) "enter" else "enter_FAIL")
+            }
             "backspace" -> {
-                val node = findEditableNode(targetRoot) ?: return false
+                val node = findEditableNode(targetRoot) ?: return KeyResult(false, "backspace_no_input")
                 val cur = node.text?.toString().orEmpty()
-                if (cur.isNotEmpty()) {
+                val ok = if (cur.isNotEmpty()) {
                     node.performAction(
                         AccessibilityNodeInfo.ACTION_SET_TEXT,
                         Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cur.dropLast(1)) }
                     )
-                }
+                } else false
+                return KeyResult(ok, if (ok) "backspace" else "backspace_FAIL")
             }
             "space" -> {
-                val node = findEditableNode(targetRoot) ?: return false
+                val node = findEditableNode(targetRoot) ?: return KeyResult(false, "space_no_input")
                 val cur = node.text?.toString().orEmpty()
-                node.performAction(
+                val ok = node.performAction(
                     AccessibilityNodeInfo.ACTION_SET_TEXT,
                     Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "$cur ") }
                 )
+                return KeyResult(ok, if (ok) "space" else "space_FAIL")
             }
         }
-        return false
+        return KeyResult(false, "key_FAIL($key)")
     }
 
     private suspend fun executeMacroSteps(macro: SavedMacro): Boolean {

@@ -613,4 +613,69 @@ class SkyDroidUnitTest {
         assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel("How to play"))
         assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel("Settings"))
     }
+
+    @Test
+    fun parseMoveVector_supportsCardinalsDiagonalsAndAliases() {
+        assertEquals(0f to -1f, SkyDroidAccessibilityService.parseMoveVector("w"))
+        assertEquals(0f to -1f, SkyDroidAccessibilityService.parseMoveVector("  Forward "))
+        assertEquals(0f to 1f, SkyDroidAccessibilityService.parseMoveVector("S"))
+        assertEquals(-1f to 0f, SkyDroidAccessibilityService.parseMoveVector("left"))
+        assertEquals(1f to 0f, SkyDroidAccessibilityService.parseMoveVector("d"))
+        val upRight = SkyDroidAccessibilityService.parseMoveVector("up-right")!!
+        assertTrue(upRight.first > 0.7f && upRight.second < -0.7f)
+        val wd = SkyDroidAccessibilityService.parseMoveVector("w+d")!!
+        assertTrue(wd.first > 0.7f && wd.second < -0.7f)
+        val downLeft = SkyDroidAccessibilityService.parseMoveVector("sa")!!
+        assertTrue(downLeft.first < -0.7f && downLeft.second > 0.7f)
+        assertNull(SkyDroidAccessibilityService.parseMoveVector("space"))
+        assertNull(SkyDroidAccessibilityService.parseMoveVector("jump"))
+        assertNull(SkyDroidAccessibilityService.parseMoveVector("enter"))
+    }
+
+    @Test
+    fun isStickDragInGame_detectsLeftThumbstickOnly() {
+        // Typical Roblox / Minecraft / Poppy left thumbstick drags
+        assertTrue(SkyDroidAccessibilityService.isStickDragInGame(170f, 760f, 170f, 600f))
+        assertTrue(SkyDroidAccessibilityService.isStickDragInGame(180f, 740f, 300f, 740f))
+        assertTrue(SkyDroidAccessibilityService.isStickDragInGame(200f, 760f, 200f, 640f))
+
+        // Camera look drag on right half must stay a normal swipe
+        assertFalse(SkyDroidAccessibilityService.isStickDragInGame(650f, 450f, 820f, 450f))
+        // Tiny accidental jitter < 18 units
+        assertFalse(SkyDroidAccessibilityService.isStickDragInGame(180f, 750f, 185f, 752f))
+        // Full-screen scroll/swipe > 320 units
+        assertFalse(SkyDroidAccessibilityService.isStickDragInGame(180f, 900f, 180f, 250f))
+        // Top-left menu area
+        assertFalse(SkyDroidAccessibilityService.isStickDragInGame(150f, 180f, 150f, 300f))
+    }
+
+    @Test
+    fun parseActions_supportsMoveDirMoveJumpAndWalkAliases() {
+        val m1 = client.parseAction("""{"action":"move","dir":"up"}""")
+        assertEquals("move", m1.action)
+        assertEquals("up", m1.key)
+        assertEquals(750L, m1.ms)
+
+        val m2 = client.parseAction("""{"action":"walk","direction":"forward_right","ms":950}""")
+        assertEquals("move", m2.action)
+        assertEquals("forward_right", m2.key)
+        assertEquals(950L, m2.ms)
+
+        val m3 = client.parseAction("""{"action":"move_jump","dir":"up","ms":1100}""")
+        assertEquals("move_jump", m3.action)
+        assertEquals("up", m3.key)
+        assertEquals(1100L, m3.ms)
+
+        // Truncated move JSON with only dir
+        val m4 = client.parseAction("""{"dir":"left","ms":600""")
+        assertEquals("move", m4.action)
+        assertEquals("left", m4.key)
+        assertEquals(600L, m4.ms)
+
+        // Key default hold bumped to 750ms for games
+        val k1 = client.parseAction("""{"action":"key","key":"w"}""")
+        assertEquals("key", k1.action)
+        assertEquals("w", k1.key)
+        assertEquals(750L, k1.ms)
+    }
 }
