@@ -17,6 +17,8 @@ object Prefs {
     private const val KEY_THREADS = "num_threads"
     private const val KEY_GAME_MODE = "game_mode"
     private const val KEY_SHOW_VH_HUD = "show_virtual_hud"
+    private const val KEY_SHOW_CURSOR = "show_ai_cursor"
+    private const val KEY_GAME_PROFILE = "game_profile_id"
 
     const val DEFAULT_MODEL = "qwen3-vl:2b-instruct-q4_K_M"
     const val DEFAULT_KILO_MODEL = "upstage/solar-mini-4-5-free"
@@ -25,6 +27,7 @@ object Prefs {
     const val DEFAULT_SPEED = "fast"
     const val DEFAULT_MAX_STEPS = 0 // 0 = Unlimited (∞)
     const val DEFAULT_THREADS = 2
+    const val DEFAULT_GAME_PROFILE = GameKnowledge.AUTO_ID
 
     fun normalizeUrl(raw: String): String {
         var s = raw.replace(Regex("\\s+"), "")
@@ -113,9 +116,22 @@ object Prefs {
         sp(ctx).edit().putBoolean(KEY_GAME_MODE, enabled).apply()
     }
 
+    fun showAiCursor(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SHOW_CURSOR, true)
+
+    fun setShowAiCursor(ctx: Context, show: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_SHOW_CURSOR, show).apply()
+    }
+
+    fun getGameProfile(ctx: Context): String =
+        sp(ctx).getString(KEY_GAME_PROFILE, DEFAULT_GAME_PROFILE)?.trim().orEmpty().ifEmpty { DEFAULT_GAME_PROFILE }
+
+    fun setGameProfile(ctx: Context, id: String) {
+        sp(ctx).edit().putString(KEY_GAME_PROFILE, id.trim().ifEmpty { DEFAULT_GAME_PROFILE }).apply()
+    }
+
     /** Crisp responsive settle delays. */
     fun settleDelayMs(speed: String, gameMode: Boolean): Long = when {
-        gameMode -> 16L
+        gameMode -> 18L
         speed == "fast" -> 90L
         speed == "balanced" -> 320L
         else -> 750L

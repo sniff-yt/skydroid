@@ -78,21 +78,30 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private lateinit var nm: NotificationManager
 
-    private var islandRoot: LinearLayout? = null
-    private var islandParams: WindowManager.LayoutParams? = null
-    private var collapsedPill: LinearLayout? = null
+    // Cute draggable M3 Expressive circular Buddy
+    private var buddyRoot: LinearLayout? = null
+    private var buddyParams: WindowManager.LayoutParams? = null
+    private var buddyView: SkyDroidBuddyView? = null
     private var expandedPanel: LinearLayout? = null
-    private var statusDot: View? = null
-    private var pillLabel: TextView? = null
     private var drawerStatus: TextView? = null
     private var modeChip: TextView? = null
+    private var cursorChip: TextView? = null
     private var goalEt: EditText? = null
     private var actionBtn: Button? = null
+    private var buddyOnRight = true
+
+    // Non-touchable animated M3 Expressive virtual mouse pointer
+    private var cursorView: SkyDroidCursorView? = null
+    private var cursorParams: WindowManager.LayoutParams? = null
+    private var cursorShown = false
 
     private var agentJob: Job? = null
     private var screenW = 1080
     private var screenH = 2400
+    private var lastFrameW = 0
+    private var lastFrameH = 0
     private var activeGameMode = false
+    private var activeGameProfile: GameProfile? = null
     private var isExpanded = false
     private var lastScreenshotAt = 0L
 
@@ -171,7 +180,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
             val builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_spark)
-                .setContentTitle(if (running) "SkyDroid running" else "SkyDroid")
+                .setContentTitle(if (running) "SkyDroid running" else "SkyDroid Buddy")
                 .setContentText(text)
                 .setColor(Color.parseColor("#4E8DF5"))
                 .setOngoing(true)
@@ -211,25 +220,94 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         screenH = bounds.height().coerceAtLeast(1)
     }
 
-    private fun getIslandTopOffsetPx(): Int {
-        val cutout = wm.maximumWindowMetrics.windowInsets.displayCutout
-        val bottom = cutout?.boundingRects?.maxOfOrNull { it.bottom } ?: cutout?.safeInsetTop ?: 0
-        return if (bottom > 0) bottom + dp(6) else dp(38)
-    }
-
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
-    fun isOverlayShowing(): Boolean = islandRoot != null
+    fun isOverlayShowing(): Boolean = buddyRoot != null
 
     fun syncModeFromPrefs() {
         activeGameMode = Prefs.isGameMode(this)
         updateModeChip()
+        if (isAgentRunning()) setBuddyMood(if (activeGameMode) BuddyMood.GAME else BuddyMood.ACTING)
+    }
+
+    fun syncCursorFromPrefs() {
+        scope.launch {
+            if (Prefs.showAiCursor(this@SkyDroidAccessibilityService) && isOverlayShowing()) {
+                ensureCursorOverlay()
+                cursorView?.visibility = if (isAgentRunning()) View.VISIBLE else View.GONE
+            } else {
+                removeCursorOverlay()
+            }
+            updateCursorChip()
+        }
+    }
+
+    private fun setBuddyMood(mood: BuddyMood) {
+        scope.launch {
+            buddyView?.mood = mood
+        }
+    }
+
+    private fun ensureCursorOverlay() {
+        if (!Prefs.showAiCursor(this)) return
+        if (cursorView != null) return
+        val size = dp(44)
+        val cv = SkyDroidCursorView(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            visibility = View.GONE
+        }
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = screenW / 2 - (size * 0.28f).toInt()
+            y = screenH / 2 - (size * 0.28f).toInt()
+            setFitInsetsTypes(0)
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            setTitle("SkyDroid cursor")
+        }
+        runCatching {
+            wm.addView(cv, params)
+            cursorView = cv
+            cursorParams = params
+            cursorShown = true
+        }
+    }
+
+    private fun removeCursorOverlay() {
+        cursorView?.let { runCatching { wm.removeViewImmediate(it) } }
+        cursorView = null
+        cursorParams = null
+        cursorShown = false
+    }
+
+    private fun moveVirtualCursor(px: Float, py: Float, ripple: Boolean) {
+        if (!Prefs.showAiCursor(this)) return
+        scope.launch {
+            ensureCursorOverlay()
+            val cv = cursorView ?: return@launch
+            val cp = cursorParams ?: return@launch
+            val size = dp(44)
+            val tipOff = (size * 0.28f).toInt()
+            cp.x = (px.toInt() - tipOff).coerceIn(-tipOff, screenW - tipOff)
+            cp.y = (py.toInt() - tipOff).coerceIn(-tipOff, screenH - tipOff)
+            cv.visibility = View.VISIBLE
+            runCatching { wm.updateViewLayout(cv, cp) }
+            if (ripple) cv.triggerClickRipple(activeGameMode)
+        }
     }
 
     private fun updateOverlayFlags(focusable: Boolean, keepScreenOn: Boolean = isAgentRunning()) {
-        val root = islandRoot ?: return
-        val params = islandParams ?: return
+        val root = buddyRoot ?: return
+        val params = buddyParams ?: return
         var nextFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         if (!focusable) nextFlags = nextFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -250,9 +328,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private fun setExpanded(expand: Boolean, focusInput: Boolean = false) {
         isExpanded = expand
         val panel = expandedPanel ?: return
-        val pill = collapsedPill ?: return
+        val root = buddyRoot ?: return
+        val params = buddyParams ?: return
+        val bv = buddyView ?: return
         if (expand) {
-            pill.visibility = View.GONE
+            params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            params.x = 0
+            params.y = dp(90)
+            runCatching { wm.updateViewLayout(root, params) }
             panel.visibility = View.VISIBLE
             panel.alpha = 0f
             panel.scaleX = 0.85f
@@ -262,7 +345,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 .scaleX(1f)
                 .scaleY(1f)
                 .setDuration(200L)
-                .setInterpolator(OvershootInterpolator(1.06f))
+                .setInterpolator(OvershootInterpolator(1.08f))
                 .start()
             if (focusInput) {
                 updateOverlayFlags(focusable = true)
@@ -275,10 +358,21 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         } else {
             updateOverlayFlags(focusable = false)
             panel.visibility = View.GONE
-            pill.visibility = View.VISIBLE
-            pill.scaleX = 0.88f
-            pill.animate().scaleX(1f).setDuration(150L).setInterpolator(OvershootInterpolator(1.08f)).start()
+            snapBuddyToEdge(params.y)
+            bv.animate().scaleX(1.08f).scaleY(1.08f).setDuration(90L)
+                .withEndAction { bv.animate().scaleX(1f).scaleY(1f).setDuration(120L).start() }.start()
         }
+    }
+
+    private fun snapBuddyToEdge(yPos: Int) {
+        val root = buddyRoot ?: return
+        val params = buddyParams ?: return
+        refreshScreenSize()
+        val buddySize = dp(60)
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = if (buddyOnRight) (screenW - buddySize - dp(8)) else dp(8)
+        params.y = yPos.coerceIn(dp(64), (screenH - buddySize - dp(96)).coerceAtLeast(dp(64)))
+        runCatching { wm.updateViewLayout(root, params) }
     }
 
     private fun updateModeChip() {
@@ -286,17 +380,32 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             text = if (activeGameMode) "Game" else "App"
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (activeGameMode) "#6B5CE7" else "#4E8DF5"))
+                setColor(Color.parseColor(if (activeGameMode) "#7C6CF6" else "#4E8DF5"))
                 cornerRadius = dp(999).toFloat()
             }
         }
     }
 
-    /** Sleek Joyride SkydiveBubble-inspired obsidian pill tucked beneath the camera cutout. */
+    private fun updateCursorChip() {
+        cursorChip?.apply {
+            val on = Prefs.showAiCursor(this@SkyDroidAccessibilityService)
+            text = if (on) "Cursor: ON" else "Cursor: AI"
+            setTextColor(Color.parseColor(if (on) "#B9F2D3" else "#8F96A3"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (on) "#132E20" else "#23272F"))
+                cornerRadius = dp(999).toFloat()
+            }
+        }
+    }
+
+    /** Cute draggable Material 3 Expressive circular Buddy (replaces old top bar). */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     fun showOverlay(startExpanded: Boolean = false) {
         activeGameMode = Prefs.isGameMode(this)
-        if (islandRoot != null) {
+        if (buddyRoot != null) {
             updateModeChip()
+            updateCursorChip()
+            ensureCursorOverlay()
             if (startExpanded) setExpanded(true, focusInput = true)
             return
         }
@@ -305,65 +414,32 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            // Crucial Joyride pattern: hide overlay completely from Accessibility node scanning!
+            // Crucial Joyride pattern: hide Buddy completely from Accessibility node scanning!
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
 
-        val pill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(7), dp(14), dp(7))
-            elevation = dp(8).toFloat()
-            background = GradientDrawable().apply {
-                setColor(0xF5111114.toInt())
-                cornerRadius = dp(999).toFloat()
-                setStroke(1, 0x26FFFFFF)
-            }
-            setOnClickListener { setExpanded(true, focusInput = true) }
-            TouchFeedback.attach(this, 0.94f)
+        val buddySize = dp(60)
+        val bv = SkyDroidBuddyView(this).apply {
+            mood = if (activeGameMode) BuddyMood.GAME else BuddyMood.IDLE
+            layoutParams = LinearLayout.LayoutParams(buddySize, buddySize)
         }
-
-        val dot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#4E8DF5"))
-            }
-        }
-        statusDot = dot
-
-        val pLabel = TextView(this).apply {
-            text = "SkyDroid"
-            setTextColor(Color.parseColor("#F3F4F6"))
-            textSize = 12f
-            isSingleLine = true
-        }
-        pillLabel = pLabel
-        pill.addView(dot)
-        pill.addView(pLabel)
+        buddyView = bv
 
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            elevation = dp(12).toFloat()
+            elevation = dp(14).toFloat()
             background = GradientDrawable().apply {
                 setColor(0xF5111114.toInt())
                 cornerRadius = dp(28).toFloat()
-                setStroke(1, 0x26FFFFFF)
+                setStroke(2, 0x33FFFFFF)
             }
         }
 
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val title = TextView(this).apply {
-            text = "SkyDroid"
-            setTextColor(Color.parseColor("#F3F4F6"))
-            textSize = 13f
-            setPadding(0, 0, dp(8), 0)
         }
 
         val chip = TextView(this).apply {
@@ -373,10 +449,26 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 activeGameMode = !activeGameMode
                 Prefs.setGameMode(this@SkyDroidAccessibilityService, activeGameMode)
                 updateModeChip()
+                bv.mood = if (activeGameMode) BuddyMood.GAME else BuddyMood.IDLE
                 setStatus(if (activeGameMode) "Game mode" else "App mode")
             }
         }
         modeChip = chip
+
+        val cChip = TextView(this).apply {
+            textSize = 11f
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
+            setOnClickListener {
+                val next = !Prefs.showAiCursor(this@SkyDroidAccessibilityService)
+                Prefs.setShowAiCursor(this@SkyDroidAccessibilityService, next)
+                syncCursorFromPrefs()
+            }
+        }
+        cursorChip = cChip
 
         val dStatus = TextView(this).apply {
             text = "Ready"
@@ -410,8 +502,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             }
         }
 
-        topRow.addView(title)
         topRow.addView(chip)
+        topRow.addView(cChip)
         topRow.addView(dStatus)
         topRow.addView(collapseBtn)
         topRow.addView(closeBtn)
@@ -423,7 +515,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
 
         val et = EditText(this).apply {
-            hint = "Command…"
+            hint = "Tell Buddy what to play or do…"
             setHintTextColor(Color.parseColor("#6D7482"))
             setTextColor(Color.parseColor("#F3F4F6"))
             textSize = 14f
@@ -447,7 +539,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
-                    submitFromIsland()
+                    submitFromBuddy()
                     true
                 } else false
             }
@@ -471,20 +563,26 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 if (isAgentRunning()) {
                     stopAgent("Stopped")
                 } else {
-                    submitFromIsland()
+                    submitFromBuddy()
                 }
             }
         }
         actionBtn = btn
         updateModeChip()
+        updateCursorChip()
 
         inputRow.addView(et)
         inputRow.addView(btn)
         drawer.addView(topRow)
         drawer.addView(inputRow)
 
-        root.addView(pill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(drawer, LinearLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.92f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(bv)
+        root.addView(
+            drawer,
+            LinearLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.92f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        )
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -495,26 +593,71 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = getIslandTopOffsetPx()
+            gravity = Gravity.TOP or Gravity.START
+            x = screenW - buddySize - dp(8)
+            y = dp(180)
             setFitInsetsTypes(0)
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            setTitle("SkyDroid bar")
+            setTitle("SkyDroid buddy")
+        }
+
+        // Smooth drag + magnetic edge-snap + tap-to-expand + long-press-to-stop!
+        var startRawX = 0f
+        var startRawY = 0f
+        var startWinX = 0
+        var startWinY = 0
+        var dragging = false
+        bv.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    startRawX = ev.rawX
+                    startRawY = ev.rawY
+                    startWinX = params.x
+                    startWinY = params.y
+                    dragging = false
+                    v.animate().scaleX(0.90f).scaleY(0.90f).setDuration(80L).start()
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - startRawX).toInt()
+                    val dy = (ev.rawY - startRawY).toInt()
+                    if (!isExpanded && (kotlin.math.abs(dx) > dp(8) || kotlin.math.abs(dy) > dp(8))) {
+                        dragging = true
+                        params.gravity = Gravity.TOP or Gravity.START
+                        params.x = (startWinX + dx).coerceIn(0, (screenW - buddySize).coerceAtLeast(0))
+                        params.y = (startWinY + dy).coerceIn(dp(36), (screenH - buddySize - dp(48)).coerceAtLeast(dp(36)))
+                        runCatching { wm.updateViewLayout(root, params) }
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.6f)).start()
+                    if (dragging) {
+                        buddyOnRight = (params.x + buddySize / 2) >= (screenW / 2)
+                        snapBuddyToEdge(params.y)
+                    } else if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        setExpanded(!isExpanded, focusInput = !isExpanded)
+                    }
+                    true
+                }
+                else -> false
+            }
         }
 
         wm.addView(root, params)
-        islandRoot = root
-        islandParams = params
-        collapsedPill = pill
+        buddyRoot = root
+        buddyParams = params
         expandedPanel = drawer
+        ensureCursorOverlay()
 
-        updateLiveNotification("Ready · tap Command to run", running = false)
+        updateLiveNotification("Buddy ready · tap Command", running = false)
         if (startExpanded) {
             setExpanded(true, focusInput = true)
         }
     }
 
-    private fun submitFromIsland() {
+    private fun submitFromBuddy() {
         val raw = goalEt?.text?.toString()?.trim().orEmpty()
         val goal = raw.ifEmpty { if (activeGameMode) "Play the game and keep progressing" else "" }
         if (goal.isEmpty()) {
@@ -523,20 +666,20 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
         goalEt?.setText("")
         setExpanded(false)
-        ChatStore.add(ChatRole.USER_ISLAND, goal, tag = "Quick Bar")
+        ChatStore.add(ChatRole.USER_ISLAND, goal, tag = "Buddy")
         startAgent(goal, fromIsland = true, goHomeIfInSelf = false)
     }
 
     fun hideOverlay() {
-        islandRoot?.let { runCatching { wm.removeViewImmediate(it) } }
-        islandRoot = null
-        islandParams = null
-        collapsedPill = null
+        removeCursorOverlay()
+        buddyRoot?.let { runCatching { wm.removeViewImmediate(it) } }
+        buddyRoot = null
+        buddyParams = null
+        buddyView = null
         expandedPanel = null
-        statusDot = null
-        pillLabel = null
         drawerStatus = null
         modeChip = null
+        cursorChip = null
         goalEt = null
         actionBtn = null
         updateLiveNotification("Ready", running = false)
@@ -544,23 +687,30 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
     private fun setStatus(msg: String, running: Boolean? = null, isError: Boolean = false) {
         scope.launch {
-            pillLabel?.text = msg
             drawerStatus?.text = msg
-            (statusDot?.background as? GradientDrawable)?.setColor(
-                Color.parseColor(
-                    when {
-                        isError -> "#FF6B6B"
-                        running == true -> if (activeGameMode) "#8E82FF" else "#34C77B"
-                        else -> "#4E8DF5"
-                    }
-                )
-            )
+            if (isError) {
+                buddyView?.mood = BuddyMood.ERROR
+            } else if (running == true) {
+                buddyView?.mood = if (msg.contains("Vision") || msg.contains("Fast UI") || msg.contains("Starting")) {
+                    BuddyMood.THINKING
+                } else {
+                    if (activeGameMode) BuddyMood.GAME else BuddyMood.ACTING
+                }
+            } else if (running == false) {
+                buddyView?.mood = when {
+                    msg.startsWith("Done") -> BuddyMood.HAPPY
+                    msg == "Stopped" || msg == "Closed" -> BuddyMood.SLEEPY
+                    activeGameMode -> BuddyMood.GAME
+                    else -> BuddyMood.IDLE
+                }
+            }
             if (running != null) {
                 actionBtn?.text = if (running) "Stop" else "Go"
                 (actionBtn?.background as? GradientDrawable)?.setColor(
                     Color.parseColor(if (running) "#FF6B6B" else "#4E8DF5")
                 )
                 actionBtn?.setTextColor(Color.WHITE)
+                cursorView?.visibility = if (running && Prefs.showAiCursor(this@SkyDroidAccessibilityService)) View.VISIBLE else View.GONE
                 updateOverlayFlags(focusable = false, keepScreenOn = running)
             }
             updateLiveNotification(msg, running = running ?: isAgentRunning())
@@ -767,11 +917,25 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     badFormatHint = ""
 
                     val modeTag = if (useVision) "Vision" else "Fast UI"
-                    setStatus(if (maxSteps == 0) "#$step · $modeTag" else "$step/$maxSteps · $modeTag")
+                    val gameProfile = if (isGame) {
+                        GameKnowledge.resolve(Prefs.getGameProfile(this@SkyDroidAccessibilityService), activePkg, goal)
+                    } else null
+                    activeGameProfile = gameProfile
+                    setStatus(if (maxSteps == 0) "#$step · $modeTag" else "$step/$maxSteps · $modeTag", running = true)
 
                     val batch = try {
                         withContext(Dispatchers.IO) {
-                            aiClient.nextActions(this@SkyDroidAccessibilityService, isGame, goal, jpg, history, uiHints, note, activePkg)
+                            aiClient.nextActions(
+                                this@SkyDroidAccessibilityService,
+                                isGame,
+                                goal,
+                                jpg,
+                                history,
+                                uiHints,
+                                note,
+                                activePkg,
+                                gameProfile
+                            )
                         }
                     } catch (ce: kotlinx.coroutines.CancellationException) {
                         throw ce
@@ -809,6 +973,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     val sig = batch.actions.joinToString("|") { "${it.action}:${it.x.toInt()}:${it.y.toInt()}:${it.text}:${it.key}:${it.app}" }
                     if (sig == lastSig) repeats++ else { lastSig = sig; repeats = 0 }
 
+                    setBuddyMood(if (isGame) BuddyMood.GAME else BuddyMood.ACTING)
                     val summaries = mutableListOf<String>()
                     var doneNote: String? = null
                     for ((idx, act) in batch.actions.withIndex()) {
@@ -820,19 +985,20 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                             doneNote = act.note.ifBlank { "Task completed." }
                             break
                         }
-                        if (idx < batch.actions.lastIndex) delay(24L)
+                        if (idx < batch.actions.lastIndex) delay(28L)
                     }
 
                     val summaryText = summaries.joinToString(" → ")
                     setStatus("#$step · ${llmMs}ms", running = true)
                     val extra = if (jpg != null) " · cap ${capMs}ms · ${jpg.size / 1024}KB" else ""
                     val appShort = activePkg.substringAfterLast('.').ifEmpty { "home" }
+                    val gameTag = if (gameProfile != null) " · ${gameProfile.name}" else ""
                     val burstTag = if (batch.actions.size > 1) " · x${batch.actions.size}" else ""
                     ChatStore.add(
                         ChatRole.ACTION,
                         "$summaryText\n${batch.raw}",
                         latencyMs = llmMs,
-                        tag = "#$step · $modeTag$burstTag · ${batch.modelUsed} · $appShort$extra"
+                        tag = "#$step · $modeTag$burstTag$gameTag · ${batch.modelUsed} · $appShort$extra"
                     )
 
                     if (doneNote != null) {
@@ -899,7 +1065,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         if (elapsed < screenshotGapMs) {
             delay(screenshotGapMs - elapsed)
         }
-        islandRoot?.visibility = View.INVISIBLE
+        val prevCursorVis = cursorView?.visibility ?: View.GONE
+        buddyRoot?.visibility = View.INVISIBLE
+        cursorView?.visibility = View.INVISIBLE
         delay(25L)
         val result = suspendCancellableCoroutine<Pair<ByteArray?, String>> { cont ->
             takeScreenshot(
@@ -920,6 +1088,16 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                             if (soft == null) {
                                 cont.resume(null to "Blank frame (FLAG_SECURE?)")
                                 return
+                            }
+                            lastFrameW = soft.width
+                            lastFrameH = soft.height
+                            // Keep gesture coordinate orientation aligned with captured frame (fixes landscape games!)
+                            val frameLandscape = soft.width > soft.height
+                            val screenLandscape = screenW > screenH
+                            if (frameLandscape != screenLandscape) {
+                                val tmp = screenW
+                                screenW = screenH
+                                screenH = tmp
                             }
                             val longest = maxOf(soft.width, soft.height).coerceAtLeast(1)
                             val scaled = if (longest > maxSide) {
@@ -959,9 +1137,15 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 }
             )
         }
-        islandRoot?.visibility = View.VISIBLE
+        buddyRoot?.visibility = View.VISIBLE
+        if (Prefs.showAiCursor(this) && isAgentRunning()) {
+            cursorView?.visibility = prevCursorVis
+        }
         return result
     }
+
+    private fun toScreenX(nx: Float): Float = (nx / 1000f * screenW).coerceIn(2f, (screenW - 3).toFloat())
+    private fun toScreenY(ny: Float): Float = (ny / 1000f * screenH).coerceIn(2f, (screenH - 3).toFloat())
 
     private suspend fun executeAction(
         act: AgentAction,
@@ -970,67 +1154,95 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     ): String = when (act.action) {
         "tap" -> {
             annotator.recordTap(act.x, act.y)
-            val ok = dispatchTap(act.x / 1000f * screenW, act.y / 1000f * screenH, 32L)
-            if (ok) "tap(${act.x.toInt()},${act.y.toInt()})" else "tap_FAIL"
+            val px = toScreenX(act.x)
+            val py = toScreenY(act.y)
+            moveVirtualCursor(px, py, ripple = true)
+            // 58ms (Game) / 72ms (App) so 60-120Hz game engines & Vivo UI actually register the tap!
+            val dur = if (activeGameMode) 58L else 72L
+            var ok = dispatchTap(px, py, dur)
+            if (!ok) {
+                delay(24L)
+                ok = dispatchTap(px, py, 88L)
+            }
+            if (!ok && !activeGameMode && clickNodeAt(px, py, targetRoot)) {
+                "click_node(${act.x.toInt()},${act.y.toInt()})"
+            } else if (ok) {
+                "tap(${act.x.toInt()},${act.y.toInt()})"
+            } else {
+                "tap_FAIL"
+            }
         }
         "double_tap" -> {
             annotator.recordTap(act.x, act.y)
-            val px = act.x / 1000f * screenW
-            val py = act.y / 1000f * screenH
-            dispatchTap(px, py, 28L)
-            delay(55)
-            dispatchTap(px, py, 28L)
-            "2x(${act.x.toInt()},${act.y.toInt()})"
+            val px = toScreenX(act.x)
+            val py = toScreenY(act.y)
+            moveVirtualCursor(px, py, ripple = true)
+            val ok1 = dispatchTap(px, py, 52L)
+            delay(70L)
+            moveVirtualCursor(px, py, ripple = true)
+            val ok2 = dispatchTap(px, py, 52L)
+            if (ok1 || ok2) "2x(${act.x.toInt()},${act.y.toInt()})" else "2x_FAIL"
         }
         "rapid_tap" -> {
             annotator.recordTap(act.x, act.y)
-            val px = act.x / 1000f * screenW
-            val py = act.y / 1000f * screenH
+            val px = toScreenX(act.x)
+            val py = toScreenY(act.y)
             val n = act.count.coerceIn(2, 12)
-            val gap = act.ms.coerceIn(45L, 260L)
+            val gap = act.ms.coerceIn(48L, 260L)
+            var hits = 0
             repeat(n) {
-                dispatchTap(px, py, 32L)
-                delay(gap)
+                moveVirtualCursor(px, py, ripple = true)
+                if (dispatchTap(px, py, 48L)) hits++
+                delay(gap.coerceAtLeast(22L))
             }
-            "rapid x$n"
+            "rapid $hits/$n"
         }
         "long_press", "hold" -> {
             annotator.recordTap(act.x, act.y)
-            val dur = if (act.action == "hold") act.ms.coerceIn(150L, 4000L) else 650L
-            val ok = dispatchTap(act.x / 1000f * screenW, act.y / 1000f * screenH, dur)
+            val px = toScreenX(act.x)
+            val py = toScreenY(act.y)
+            moveVirtualCursor(px, py, ripple = true)
+            val dur = if (act.action == "hold") act.ms.coerceIn(160L, 4000L) else 650L
+            val ok = dispatchTap(px, py, dur)
             if (ok) "hold ${dur}ms" else "hold_FAIL"
         }
         "swipe" -> {
             annotator.recordSwipe(act.x, act.y, act.x2, act.y2)
-            val ok = dispatchSwipe(
-                act.x / 1000f * screenW,
-                act.y / 1000f * screenH,
-                act.x2 / 1000f * screenW,
-                act.y2 / 1000f * screenH,
-                act.ms.coerceIn(80L, 1200L)
-            )
+            val x1 = toScreenX(act.x)
+            val y1 = toScreenY(act.y)
+            val x2 = toScreenX(act.x2)
+            val y2 = toScreenY(act.y2)
+            moveVirtualCursor(x1, y1, ripple = false)
+            val ok = dispatchSwipe(x1, y1, x2, y2, act.ms.coerceIn(100L, 1200L))
+            moveVirtualCursor(x2, y2, ripple = true)
             if (ok) "swipe" else "swipe_FAIL"
         }
         "dual" -> {
             annotator.recordTap(act.x2, act.y2)
+            moveVirtualCursor(toScreenX(act.x2), toScreenY(act.y2), ripple = true)
             val ok = dispatchDualTouch(
-                act.x / 1000f * screenW,
-                act.y / 1000f * screenH,
-                act.x2 / 1000f * screenW,
-                act.y2 / 1000f * screenH,
-                act.ms.coerceIn(120L, 2500L)
+                toScreenX(act.x), toScreenY(act.y),
+                toScreenX(act.x2), toScreenY(act.y2),
+                act.ms.coerceIn(140L, 2500L)
             )
             if (ok) "dual" else "dual_FAIL"
         }
         "type" -> {
             annotator.recordKey(act.text.take(10))
-            if (typeTextIntoFocused(act.text, targetRoot)) "type(${act.text.take(14)})" else "no_input_focus"
+            val imeOk = SkyDroidImeService.instance?.commitTextSafe(act.text) == true
+            if (imeOk) {
+                "ime_type(${act.text.take(14)})"
+            } else if (typeTextIntoFocused(act.text, targetRoot)) {
+                "type(${act.text.take(14)})"
+            } else {
+                "no_input_focus"
+            }
         }
         "key" -> {
             val k = act.key.lowercase().trim()
             annotator.recordKey(k)
-            pressVirtualKey(k, act.ms.coerceIn(120L, 1500L), targetRoot)
-            "key($k)"
+            val usedIme = pressVirtualKey(k, act.ms.coerceIn(120L, 1500L), targetRoot)
+            if (usedIme) "ime_key($k)" else "key($k)"
         }
         "open" -> {
             val targetPkg = resolveAppPackage(act.app)
@@ -1050,6 +1262,31 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
         "done" -> "done"
         else -> "noop(${act.action})"
+    }
+
+    /** Fallback for App Mode: walks visible nodes at (px, py) and invokes ACTION_CLICK on closest clickable ancestor. */
+    private fun clickNodeAt(px: Float, py: Float, targetRoot: AccessibilityNodeInfo?): Boolean {
+        val root = targetRoot ?: resolveExternalTarget()?.root ?: return false
+        val rect = Rect()
+        val q = ArrayDeque<AccessibilityNodeInfo>()
+        q.add(root)
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = Int.MAX_VALUE
+        var visited = 0
+        while (q.isNotEmpty() && visited < 260) {
+            val node = q.removeFirst()
+            visited++
+            node.getBoundsInScreen(rect)
+            if (rect.contains(px.toInt(), py.toInt()) && node.isVisibleToUser && node.isEnabled) {
+                val area = (rect.width() * rect.height()).coerceAtLeast(1)
+                if (node.isClickable && area < bestArea) {
+                    best = node
+                    bestArea = area
+                }
+                for (i in 0 until node.childCount) node.getChild(i)?.let { q.add(it) }
+            }
+        }
+        return best?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
     }
 
     /** Joyride SkydiveGesture pattern: explicit mainHandler + RuntimeException guard. */
@@ -1072,20 +1309,20 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
 
     private suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean {
-        val sx = x.coerceIn(1f, (screenW - 2).toFloat())
-        val sy = y.coerceIn(1f, (screenH - 2).toFloat())
+        val sx = x.coerceIn(2f, (screenW - 3).toFloat())
+        val sy = y.coerceIn(2f, (screenH - 3).toFloat())
         val p = Path().apply {
             moveTo(sx, sy)
-            lineTo(sx + 0.5f, sy + 0.5f)
+            lineTo(sx + 1f, sy + 1f)
         }
-        val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
+        val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs.coerceAtLeast(45L))
         return dispatchGestureSafe(GestureDescription.Builder().addStroke(stroke).build())
     }
 
     private suspend fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
         val p = Path().apply {
-            moveTo(x1.coerceIn(1f, (screenW - 2).toFloat()), y1.coerceIn(1f, (screenH - 2).toFloat()))
-            lineTo(x2.coerceIn(1f, (screenW - 2).toFloat()), y2.coerceIn(1f, (screenH - 2).toFloat()))
+            moveTo(x1.coerceIn(2f, (screenW - 3).toFloat()), y1.coerceIn(2f, (screenH - 3).toFloat()))
+            lineTo(x2.coerceIn(2f, (screenW - 3).toFloat()), y2.coerceIn(2f, (screenH - 3).toFloat()))
         }
         val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
         return dispatchGestureSafe(GestureDescription.Builder().addStroke(stroke).build())
@@ -1094,8 +1331,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private suspend fun dispatchDualTouch(
         x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long
     ): Boolean {
-        val p1 = Path().apply { moveTo(x1, y1); lineTo(x1 + 0.5f, y1 + 0.5f) }
-        val p2 = Path().apply { moveTo(x2, y2); lineTo(x2 + 0.5f, y2 + 0.5f) }
+        val p1 = Path().apply { moveTo(x1, y1); lineTo(x1 + 1f, y1 + 1f) }
+        val p2 = Path().apply { moveTo(x2, y2); lineTo(x2 + 1f, y2 + 1f) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(p1, 0L, durationMs))
             .addStroke(GestureDescription.StrokeDescription(p2, 0L, durationMs))
@@ -1143,18 +1380,31 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
-    private suspend fun pressVirtualKey(key: String, holdMs: Long, targetRoot: AccessibilityNodeInfo?) {
+    /** Sends real OS KeyEvent via SkyDroidImeService first; falls back to calibrated game joystick/HUD touch. */
+    private suspend fun pressVirtualKey(key: String, holdMs: Long, targetRoot: AccessibilityNodeInfo?): Boolean {
+        // Real OS keyboard path (Android genuinely sees KeyEvents!)
+        if (key != "back" && key != "home" && key != "recents" && key != "notifications") {
+            val ime = SkyDroidImeService.instance
+            if (ime != null && ime.sendKey(key, holdMs)) {
+                return true
+            }
+        }
         if (activeGameMode) {
-            val cx = 0.20f * screenW
-            val cy = 0.76f * screenH
+            val gp = activeGameProfile
+            val sx = (gp?.stickX ?: 180f) / 1000f * screenW
+            val sy = (gp?.stickY ?: 750f) / 1000f * screenH
+            val jx = (gp?.jumpX ?: 870f) / 1000f * screenW
+            val jy = (gp?.jumpY ?: 760f) / 1000f * screenH
+            val fx = (gp?.fireX ?: 780f) / 1000f * screenW
+            val fy = (gp?.fireY ?: 640f) / 1000f * screenH
             val r = 0.13f * screenW.coerceAtMost(screenH)
             when (key) {
-                "w", "up" -> { annotator.recordSwipe(200f, 760f, 200f, 630f); dispatchSwipe(cx, cy, cx, cy - r, holdMs); return }
-                "s", "down" -> { annotator.recordSwipe(200f, 760f, 200f, 890f); dispatchSwipe(cx, cy, cx, cy + r, holdMs); return }
-                "a", "left" -> { annotator.recordSwipe(200f, 760f, 110f, 760f); dispatchSwipe(cx, cy, cx - r, cy, holdMs); return }
-                "d", "right" -> { annotator.recordSwipe(200f, 760f, 290f, 760f); dispatchSwipe(cx, cy, cx + r, cy, holdMs); return }
-                "space", "jump" -> { annotator.recordTap(840f, 780f); dispatchTap(0.84f * screenW, 0.78f * screenH, 50L); return }
-                "fire", "attack", "e", "f" -> { annotator.recordTap(780f, 660f); dispatchTap(0.78f * screenW, 0.66f * screenH, holdMs.coerceAtMost(500L)); return }
+                "w", "up" -> { annotator.recordSwipe(gp?.stickX ?: 180f, gp?.stickY ?: 750f, gp?.stickX ?: 180f, (gp?.stickY ?: 750f) - 130f); moveVirtualCursor(sx, sy - r, ripple = true); dispatchSwipe(sx, sy, sx, sy - r, holdMs); return false }
+                "s", "down" -> { annotator.recordSwipe(gp?.stickX ?: 180f, gp?.stickY ?: 750f, gp?.stickX ?: 180f, (gp?.stickY ?: 750f) + 130f); moveVirtualCursor(sx, sy + r, ripple = true); dispatchSwipe(sx, sy, sx, sy + r, holdMs); return false }
+                "a", "left" -> { annotator.recordSwipe(gp?.stickX ?: 180f, gp?.stickY ?: 750f, (gp?.stickX ?: 180f) - 110f, gp?.stickY ?: 750f); moveVirtualCursor(sx - r, sy, ripple = true); dispatchSwipe(sx, sy, sx - r, sy, holdMs); return false }
+                "d", "right" -> { annotator.recordSwipe(gp?.stickX ?: 180f, gp?.stickY ?: 750f, (gp?.stickX ?: 180f) + 110f, gp?.stickY ?: 750f); moveVirtualCursor(sx + r, sy, ripple = true); dispatchSwipe(sx, sy, sx + r, sy, holdMs); return false }
+                "space", "jump" -> { annotator.recordTap(gp?.jumpX ?: 870f, gp?.jumpY ?: 760f); moveVirtualCursor(jx, jy, ripple = true); dispatchTap(jx, jy, 68L); return false }
+                "fire", "attack", "e", "f" -> { annotator.recordTap(gp?.fireX ?: 780f, gp?.fireY ?: 640f); moveVirtualCursor(fx, fy, ripple = true); dispatchTap(fx, fy, holdMs.coerceIn(58L, 500L)); return false }
             }
         }
         when (key) {
@@ -1164,7 +1414,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
             "enter", "return" -> findEditableNode(targetRoot)?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             "backspace" -> {
-                val node = findEditableNode(targetRoot) ?: return
+                val node = findEditableNode(targetRoot) ?: return false
                 val cur = node.text?.toString().orEmpty()
                 if (cur.isNotEmpty()) {
                     node.performAction(
@@ -1174,7 +1424,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 }
             }
             "space" -> {
-                val node = findEditableNode(targetRoot) ?: return
+                val node = findEditableNode(targetRoot) ?: return false
                 val cur = node.text?.toString().orEmpty()
                 node.performAction(
                     AccessibilityNodeInfo.ACTION_SET_TEXT,
@@ -1182,6 +1432,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 )
             }
         }
+        return false
     }
 
     private fun resolveAppPackage(name: String): String? {

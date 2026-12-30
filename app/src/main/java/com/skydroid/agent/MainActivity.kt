@@ -98,6 +98,11 @@ class MainActivity : AppCompatActivity() {
     // Setup views
     private lateinit var tvAccessStatus: TextView
     private lateinit var btnEnableAccess: MaterialButton
+    private lateinit var tvImeStatus: TextView
+    private lateinit var btnEnableIme: MaterialButton
+    private lateinit var swShowCursor: MaterialSwitch
+    private lateinit var tvGameHint: TextView
+    private lateinit var spGameProfile: Spinner
     private lateinit var btnModeApp: TextView
     private lateinit var btnModeGame: TextView
     private lateinit var swUnlimited: MaterialSwitch
@@ -113,6 +118,7 @@ class MainActivity : AppCompatActivity() {
     private var spinnerReadyKeyless = false
     private var spinnerReadyKilo = false
     private var spinnerReadyPhone = false
+    private var spinnerReadyGame = false
     private var isDownloadingPhone = false
 
     private val chatListener: (List<ChatMessage>) -> Unit = { list ->
@@ -218,6 +224,11 @@ class MainActivity : AppCompatActivity() {
 
         tvAccessStatus = findViewById(R.id.tvAccessStatus)
         btnEnableAccess = findViewById(R.id.btnEnableAccess)
+        tvImeStatus = findViewById(R.id.tvImeStatus)
+        btnEnableIme = findViewById(R.id.btnEnableIme)
+        swShowCursor = findViewById(R.id.swShowCursor)
+        tvGameHint = findViewById(R.id.tvGameHint)
+        spGameProfile = findViewById(R.id.spGameProfile)
         btnModeApp = findViewById(R.id.btnModeApp)
         btnModeGame = findViewById(R.id.btnModeGame)
         swUnlimited = findViewById(R.id.swUnlimited)
@@ -233,7 +244,7 @@ class MainActivity : AppCompatActivity() {
             chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipClear, btnChatSend,
             btnUseKeyless, btnTestKeyless, btnUseKilo, btnTestKilo,
             btnPhoneAction, btnPhoneDelete, btnAutoConfig, btnPullModel,
-            btnEnableAccess, btnModeApp, btnModeGame
+            btnEnableAccess, btnEnableIme, btnModeApp, btnModeGame
         ).forEach { TouchFeedback.attach(it, 0.94f) }
     }
 
@@ -293,12 +304,12 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             if (svc.isOverlayShowing()) {
-                svc.stopAgent("Bar hidden")
+                svc.stopAgent("Buddy hidden")
                 svc.hideOverlay()
                 refreshUI()
             } else {
                 svc.showOverlay(startExpanded = false)
-                ChatStore.add(ChatRole.SYSTEM, "Quick bar + notification reply active.")
+                ChatStore.add(ChatRole.SYSTEM, "M3 Buddy active · tap Buddy anytime to command.")
                 selectTab(0)
                 moveTaskToBack(true)
             }
@@ -462,6 +473,54 @@ class MainActivity : AppCompatActivity() {
         btnEnableAccess.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
+
+        // Real OS AI Keyboard (InputMethodService)
+        btnEnableIme.setOnClickListener {
+            if (isSkyDroidImeEnabled()) {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                imm.showInputMethodPicker()
+            } else {
+                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            }
+        }
+
+        // Visible M3 Expressive mouse cursor toggle (or AI-only)
+        swShowCursor.isChecked = Prefs.showAiCursor(this)
+        swShowCursor.setOnCheckedChangeListener { _, checked ->
+            Prefs.setShowAiCursor(this, checked)
+            SkyDroidAccessibilityService.instance?.syncCursorFromPrefs()
+        }
+
+        // 27-game built-in knowledge base selector
+        val gameLabels = listOf("Auto-Detect (by app or goal)") +
+            GameKnowledge.ALL.map { "${it.name} · ${it.genre}" }
+        val gameIds = listOf(GameKnowledge.AUTO_ID) + GameKnowledge.ALL.map { it.id }
+        spGameProfile.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, gameLabels)
+        val gIdx = gameIds.indexOf(Prefs.getGameProfile(this)).coerceAtLeast(0)
+        spGameProfile.setSelection(gIdx)
+        spGameProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!spinnerReadyGame) { spinnerReadyGame = true; return }
+                val pickedId = gameIds.getOrElse(pos) { GameKnowledge.AUTO_ID }
+                Prefs.setGameProfile(this@MainActivity, pickedId)
+                updateGameHintText()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        updateGameHintText()
+    }
+
+    private fun isSkyDroidImeEnabled(): Boolean {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        return runCatching {
+            imm.enabledInputMethodList.any { it.packageName == packageName }
+        }.getOrDefault(false)
+    }
+
+    private fun updateGameHintText() {
+        val p = GameKnowledge.findById(Prefs.getGameProfile(this))
+        tvGameHint.text = p?.controlsHint?.take(96)?.plus("…")
+            ?: "Auto-detects Poppy Playtime Ch. 5, Roblox, Minecraft & more"
     }
 
     private fun downloadPhoneModel(preset: PhoneModelPreset) {
@@ -606,9 +665,31 @@ class MainActivity : AppCompatActivity() {
             btnEnableAccess.text = "Open"
         }
 
+        val imeSelected = SkyDroidImeService.isSelected()
+        val imeEnabled = isSkyDroidImeEnabled()
+        when {
+            imeSelected -> {
+                tvImeStatus.text = "Active · real OS KeyEvents ready"
+                tvImeStatus.setTextColor(ok)
+                btnEnableIme.text = "Switch"
+            }
+            imeEnabled -> {
+                tvImeStatus.text = "Enabled · tap Pick to activate for games"
+                tvImeStatus.setTextColor(primary)
+                btnEnableIme.text = "Pick"
+            }
+            else -> {
+                tvImeStatus.text = "Off · enables real WASD & Enter KeyEvents"
+                tvImeStatus.setTextColor(muted)
+                btnEnableIme.text = "Enable"
+            }
+        }
+        swShowCursor.isChecked = Prefs.showAiCursor(this)
+        updateGameHintText()
+
         statusDotHeader.background = pillDrawable(if (accessOn) ok else primary)
         tvSubtitle.text = activeLabel
-        btnToggleIsland.text = if (islandOn) "Hide bar" else "Start bar"
+        btnToggleIsland.text = if (islandOn) "Hide" else "Buddy"
     }
 
     private fun saveFields() {

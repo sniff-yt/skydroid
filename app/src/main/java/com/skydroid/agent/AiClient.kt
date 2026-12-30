@@ -33,32 +33,39 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         .retryOnConnectionFailure(true)
         .build()
 
-    private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean): String = if (gameMode) {
-        """
-Play this Android game FAST on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).
-NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 actions to beat a human:
-{"action":"tap","x":820,"y":760}
-{"actions":[{"action":"tap","x":750,"y":310},{"action":"tap","x":750,"y":310}]}
-{"action":"rapid_tap","x":820,"y":760,"count":6,"ms":45}
-{"action":"hold","x":200,"y":760,"ms":500}
-{"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":140}
-{"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":380}
-{"action":"key","key":"w|a|s|d|up|down|left|right|space|fire","ms":300}
-""".trimIndent()
+    private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean, gameProfile: GameProfile? = null): String = if (gameMode) {
+        buildString {
+            append("Play this Android game FAST on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).\n")
+            if (gameProfile != null) {
+                append("GAME GUIDE: ").append(gameProfile.controlsHint).append('\n')
+            }
+            append(
+                """
+                ZERO thinking. NO explanation. Never output done. Return ONE JSON action OR a burst of up to 4 actions:
+                {"action":"tap","x":820,"y":760}
+                {"actions":[{"action":"tap","x":750,"y":310},{"action":"tap","x":750,"y":310}]}
+                {"action":"rapid_tap","x":820,"y":760,"count":6,"ms":55}
+                {"action":"hold","x":200,"y":760,"ms":500}
+                {"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":160}
+                {"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":420}
+                {"action":"key","key":"w|a|s|d|up|down|left|right|space|e|f|q|shift|1|2|3","ms":320}
+                """.trimIndent()
+            )
+        }
     } else {
         val lines = mutableListOf(
             "Control Android on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).",
-            "NO thinking. Output ONE JSON action only:",
+            "ZERO thinking. NO prose. Output ONE JSON action only:",
             """{"action":"tap","x":500,"y":500}""",
             """{"action":"double_tap","x":500,"y":500}""",
-            """{"action":"rapid_tap","x":500,"y":500,"count":4,"ms":50}""",
-            """{"action":"hold","x":500,"y":500,"ms":600}""",
-            """{"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":160}""",
+            """{"action":"rapid_tap","x":500,"y":500,"count":4,"ms":55}""",
+            """{"action":"hold","x":500,"y":500,"ms":650}""",
+            """{"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":180}""",
             """{"action":"type","text":"hello"}""",
-            """{"action":"key","key":"back|home|recents|enter|backspace|space"}"""
+            """{"action":"key","key":"back|home|recents|enter|backspace|space|esc"}"""
         )
         if (!hideOpen) {
-            lines.add("""{"action":"open","app":"settings|chrome|youtube|whatsapp|camera|gmail|files|calculator|maps"}""")
+            lines.add("""{"action":"open","app":"settings|chrome|youtube|whatsapp|camera|gmail|files|calculator|maps|roblox|minecraft|poppy"}""")
         }
         lines.add("""{"action":"wait","ms":300}""")
         lines.add("""{"action":"done","note":"ok"}""")
@@ -109,7 +116,11 @@ NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 act
             val chain = if (key != null) listOf(primary) else ProviderCatalog.failoverChain(primary, requireVision = false)
             val (res, used) = executeWithFailover(chain) { p ->
                 val k = if (p.endpoint == ProviderCatalog.KILO_BASE) key else p.apiKeyPlaceholder
-                openAiChat(p.endpoint, k, p.id, "You are SkyDroid, a fast concise Android AI assistant.", message, null, 256)
+                openAiChat(
+                    p.endpoint, k, p.id,
+                    "You are SkyDroid, an ultra-concise Android AI assistant. NO thinking. Answer directly in 1-3 short sentences.",
+                    message, null, 180, temp = 0.2, disableThinking = true
+                )
             }
             val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
             tag to res.second
@@ -118,7 +129,11 @@ NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 act
             val primary = ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx))
             val chain = ProviderCatalog.failoverChain(primary, requireVision = false)
             val (res, used) = executeWithFailover(chain) { p ->
-                openAiChat(p.endpoint, p.apiKeyPlaceholder, p.id, "You are SkyDroid, a fast concise Android AI assistant.", message, null, 256)
+                openAiChat(
+                    p.endpoint, p.apiKeyPlaceholder, p.id,
+                    "You are SkyDroid, an ultra-concise Android AI assistant. NO thinking. Answer directly in 1-3 short sentences.",
+                    message, null, 180, temp = 0.2, disableThinking = true
+                )
             }
             val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
             tag to res.second
@@ -142,12 +157,14 @@ NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 act
         history: List<String>,
         uiHints: String,
         extraNote: String,
-        activeApp: String
+        activeApp: String,
+        gameProfile: GameProfile? = null
     ): ActionBatch {
         val provider = Prefs.getProvider(ctx)
         if (provider == ProviderType.OLLAMA) {
             val url = Prefs.getVpsUrl(ctx)
             if (url.isEmpty()) throw RuntimeException("No VPS URL configured.")
+            val gameHint = if (gameMode && gameProfile != null) "GAME: ${gameProfile.controlsHint}\n$extraNote".trim() else extraNote
             val (act, raw, dt) = ollama.nextAction(
                 url,
                 Prefs.getModel(ctx),
@@ -157,7 +174,7 @@ NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 act
                 jpegBytes,
                 history,
                 uiHints,
-                extraNote,
+                gameHint,
                 activeApp
             )
             val actions = runCatching { ollama.parseActions(raw) }.getOrElse { listOf(act) }
@@ -165,7 +182,7 @@ NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 act
         }
 
         val hideOpen = !gameMode && extraNote.contains("ALREADY", ignoreCase = true)
-        val sys = systemPrompt(gameMode, hideOpen)
+        val sys = systemPrompt(gameMode, hideOpen, gameProfile)
         val user = buildString {
             append("GOAL: ").append(goal)
             if (activeApp.isNotBlank()) append("\nAPP: ").append(activeApp)
@@ -247,13 +264,14 @@ NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 act
         }
         val obj = JSONObject(raw)
         val msg = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-        val content = msg?.optString("content").orEmpty()
+        val rawContent = msg?.optString("content").orEmpty()
             .takeIf { it.isNotBlank() && it != "null" }
             ?: msg?.optString("reasoning").orEmpty()
+        val content = rawContent.replace(Regex("(?is)<think>.*?</think>"), "").trim()
         if (content.isBlank() || content == "null") {
             throw RuntimeException("Empty reply ($model)")
         }
-        return content.trim() to (System.currentTimeMillis() - t0)
+        return content to (System.currentTimeMillis() - t0)
     }
 
     private fun executeOpenAiCall(
@@ -271,7 +289,7 @@ NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 act
             put("max_tokens", maxTokens)
             put("temperature", temp)
             if (includeNoReasoning) {
-                put("reasoning", JSONObject().put("enabled", false))
+                put("reasoning", JSONObject().put("enabled", false).put("exclude", true))
             }
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", system))

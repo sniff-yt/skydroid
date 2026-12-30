@@ -171,6 +171,19 @@ class SkyDroidUnitTest {
     }
 
     @Test
+    fun gameKnowledge_detectsPoppy5RobloxMinecraftAndOverride() {
+        assertEquals(27, GameKnowledge.ALL.size)
+        assertEquals(27, GameKnowledge.ALL.map { it.id }.toSet().size)
+        assertEquals("poppy5", GameKnowledge.resolve("auto", "", "Help me beat Poppy Playtime chapter 5 GrabPack")?.id)
+        assertEquals("roblox", GameKnowledge.resolve("auto", "com.roblox.client", "play obby")?.id)
+        assertEquals("minecraft", GameKnowledge.resolve("auto", "com.mojang.minecraftpe", "")?.id)
+        assertEquals("freefire", GameKnowledge.resolve("auto", "com.dts.freefiremax", "")?.id)
+        assertEquals("geometrydash", GameKnowledge.resolve("auto", "", "geometry dash jump")?.id)
+        // Manual selection overrides auto-detection
+        assertEquals("minecraft", GameKnowledge.resolve("minecraft", "com.roblox.client", "poppy")?.id)
+    }
+
+    @Test
     fun mockRetry_recoversFromTransient500() {
         val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
         val calls = AtomicInteger(0)

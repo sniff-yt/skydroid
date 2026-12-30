@@ -61,13 +61,41 @@ class MainActivityRobolectricTest {
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.badgeKeyless).visibility)
         assertEquals("particle-ai/particle-1:free", Prefs.getKeylessModel(activity))
 
-        // Switch to Setup tab and toggle App <-> Game mode!
+        // Switch to Setup tab and toggle App <-> Game mode + Cursor switch + Game selector!
         assertTrue(btnTabSetup.performClick())
         assertEquals(View.VISIBLE, panelSetup.visibility)
         assertTrue(activity.findViewById<View>(R.id.btnModeGame).performClick())
         assertTrue(Prefs.isGameMode(activity))
         assertTrue(activity.findViewById<View>(R.id.btnModeApp).performClick())
         assertTrue(!Prefs.isGameMode(activity))
+
+        // Verify new v3.2.0 Setup controls exist and respond cleanly
+        val swCursor = activity.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swShowCursor)
+        assertTrue(swCursor.isChecked)
+        swCursor.isChecked = false
+        assertTrue(!Prefs.showAiCursor(activity))
+        swCursor.isChecked = true
+        assertTrue(Prefs.showAiCursor(activity))
+
+        val spGames = activity.findViewById<android.widget.Spinner>(R.id.spGameProfile)
+        assertEquals(GameKnowledge.ALL.size + 1, spGames.adapter.count)
+        assertEquals("Buddy", activity.findViewById<TextView>(R.id.btnToggleIsland).text.toString())
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnEnableIme).visibility)
+
+        // Draw every single cute M3 Expressive BuddyMood + CursorView onto real Android Canvas!
+        val buddy = SkyDroidBuddyView(activity)
+        val bmp = android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        buddy.layout(0, 0, 120, 120)
+        for (m in BuddyMood.entries) {
+            buddy.mood = m
+            buddy.draw(canvas)
+        }
+        val cursor = SkyDroidCursorView(activity)
+        cursor.layout(0, 0, 96, 96)
+        cursor.triggerClickRipple(gameMode = true)
+        cursor.draw(canvas)
+        bmp.recycle()
 
         // Switch back to Chat tab — verifies the "can't press Chat button" bug is 100% fixed!
         assertTrue(btnTabChat.performClick())
@@ -78,9 +106,9 @@ class MainActivityRobolectricTest {
         // Simulate Quick Bar / Notification Reply prompt -> verify it appears live in rvChat!
         val rvChat = activity.findViewById<RecyclerView>(R.id.rvChat)
         val chatEmptyBox = activity.findViewById<View>(R.id.chatEmptyBox)
-        ChatStore.add(ChatRole.USER_ISLAND, "Play the game", tag = "Quick Bar")
+        ChatStore.add(ChatRole.USER_ISLAND, "Play the game", tag = "Buddy")
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        // 2 provider-switch system logs + 1 Quick Bar prompt = 3 messages
+        // 2 provider-switch system logs + 1 Buddy prompt = 3 messages
         assertEquals(3, rvChat.adapter?.itemCount)
         assertEquals("Play the game", ChatStore.snapshot().last().text)
         assertEquals(View.GONE, chatEmptyBox.visibility)
