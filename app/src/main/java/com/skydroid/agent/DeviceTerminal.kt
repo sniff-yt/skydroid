@@ -109,15 +109,29 @@ object DeviceTerminal {
             val proc = ProcessBuilder(parts)
                 .redirectErrorStream(true)
                 .start()
+            val buf = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
+                        val tmp = CharArray(512)
+                        while (buf.length < 2400) {
+                            val n = br.read(tmp)
+                            if (n < 0) break
+                            buf.append(tmp, 0, n.coerceAtMost(2400 - buf.length))
+                        }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
             val finished = proc.waitFor(3, TimeUnit.SECONDS)
             if (!finished) {
                 proc.destroyForcibly()
-                return "Timed out after 3s: $cmd"
+                runCatching { proc.inputStream.close() }
+                readerThread.join(150)
+                return buf.toString().trim().take(1200).ifBlank { "Timed out after 3s: $cmd" }
             }
-            val output = BufferedReader(InputStreamReader(proc.inputStream)).use {
-                it.readText().trim()
-            }
-            output.ifBlank { "(no output)" }.take(1200)
+            readerThread.join(250)
+            runCatching { proc.inputStream.close() }
+            buf.toString().trim().ifBlank { "(no output)" }.take(1200)
         } catch (e: Exception) {
             "Error: ${e.message ?: "exec failed"}"
         }
@@ -133,8 +147,8 @@ object DeviceTerminal {
         val bin = tokens.firstOrNull()?.lowercase() ?: return false
         if (bin !in ALLOWED_BINS) return false
         if (bin == "pm" && (tokens.getOrNull(1)?.lowercase() != "list")) return false
-        if (bin == "wm" && (tokens.getOrNull(1)?.lowercase() !in listOf("size", "density"))) return false
-        if (bin == "dumpsys" && (tokens.getOrNull(1)?.lowercase() !in listOf("battery", "display"))) return false
+        if (bin == "wm" && (tokens.size != 2 || tokens.getOrNull(1)?.lowercase() !in listOf("size", "density"))) return false
+        if (bin == "dumpsys" && (tokens.size != 2 || tokens.getOrNull(1)?.lowercase() !in listOf("battery", "display"))) return false
         return true
     }
 
@@ -148,7 +162,7 @@ object DeviceTerminal {
     private fun readFreeStorageGb(): String = runCatching {
         val stat = StatFs(Environment.getDataDirectory().path)
         val gb = stat.availableBytes / (1024.0 * 1024.0 * 1024.0)
-        String.format("%.1f", gb)
+        String.format(java.util.Locale.US, "%.1f", gb)
     }.getOrDefault("?")
 
     private fun readBattery(ctx: Context): String = runCatching {

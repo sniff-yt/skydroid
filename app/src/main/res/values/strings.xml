@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SkyDroid</string>
-    <string name="accessibility_service_desc">Lets SkyDroid see your screen, draw its virtual mouse cursor, and tap/type for you when you run a command. Connects directly to your own VPS.</string>
+    <string name="accessibility_service_desc">Lets SkyDroid see your screen, draw its virtual mouse cursor, and tap/type when you run a command. Works with Keyless Cloud, Kilo API, Local Phone AI, Custom API, or your own VPS.</string>
 </resources>

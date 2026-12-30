@@ -105,7 +105,17 @@ class SkyDroidBuddyView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!animator.isRunning) animator.start()
+        if (visibility == View.VISIBLE && !animator.isRunning) animator.start()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility == View.VISIBLE && isAttachedToWindow) {
+            if (animator.isPaused) animator.resume()
+            else if (!animator.isRunning) animator.start()
+        } else if (animator.isRunning) {
+            animator.pause()
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -114,12 +124,12 @@ class SkyDroidBuddyView @JvmOverloads constructor(
     }
 
     private fun bodyColor(): Int = when (mood) {
-        BuddyMood.IDLE -> Color.parseColor("#4E8DF5")
-        BuddyMood.THINKING -> Color.parseColor("#3E7AE0")
+        BuddyMood.IDLE -> Color.parseColor("#2E72EE")
+        BuddyMood.THINKING -> Color.parseColor("#225DCC")
         BuddyMood.ACTING -> Color.parseColor("#34C77B")
-        BuddyMood.GAME -> Color.parseColor("#7C6CF6")
+        BuddyMood.GAME -> Color.parseColor("#8E82FF")
         BuddyMood.HAPPY -> Color.parseColor("#34C77B")
-        BuddyMood.SLEEPY -> Color.parseColor("#2D323C")
+        BuddyMood.SLEEPY -> Color.parseColor("#2C3340")
         BuddyMood.ERROR -> Color.parseColor("#FF6B6B")
     }
 

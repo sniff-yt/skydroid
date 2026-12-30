@@ -245,6 +245,92 @@
             </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- Conditional recovery pill bar (shown ONLY on cloud rate limit or text-only Game warning — zero clutter!) -->
+        <LinearLayout
+            android:id="@+id/bannerLimitRecovery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_pill_track"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvLimitBanner"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:singleLine="true"
+                android:text="Limit hit"
+                android:textColor="@color/md_warning"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/btnRecModels"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_input_round"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Models"
+                android:textColor="@color/md_on_surface"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnRecKey"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_input_round"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Key"
+                android:textColor="@color/md_secondary"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnRecLocal"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_input_round"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Local"
+                android:textColor="@color/md_on_primary_container"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnRecSlow"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_input_round"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Slow"
+                android:textColor="@color/md_tertiary"
+                android:textSize="11sp" />
+        </LinearLayout>
+
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -262,7 +348,7 @@
                 <TextView
                     android:id="@+id/chipRunMode"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="38dp"
                     android:background="@drawable/bg_pill_track"
                     android:clickable="true"
                     android:focusable="true"
@@ -274,24 +360,9 @@
                     android:textSize="12sp" />
 
                 <TextView
-                    android:id="@+id/chipQuickTest"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_pill_track"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:paddingHorizontal="14dp"
-                    android:text="Ping AI"
-                    android:textColor="@color/md_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
                     android:id="@+id/chipTerminal"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="38dp"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_pill_track"
                     android:clickable="true"
@@ -306,7 +377,7 @@
                 <TextView
                     android:id="@+id/chipGuide"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="38dp"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_pill_track"
                     android:clickable="true"
@@ -321,7 +392,7 @@
                 <TextView
                     android:id="@+id/chipPlayArena"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="38dp"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_pill_active"
                     android:clickable="true"
@@ -341,7 +412,8 @@
                 <TextView
                     android:id="@+id/chipClear"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
@@ -705,8 +777,8 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Runs directly on your phone · Offline · No VPS"
-                                android:textColor="@color/md_on_surface_variant"
+                                android:text="Text-only · no Vision/Games · sleep guard ON"
+                                android:textColor="@color/md_warning"
                                 android:textSize="12sp" />
                         </LinearLayout>
 
@@ -1184,7 +1256,7 @@
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="40dp"
-                        android:background="@drawable/bg_input_round"
+                        android:background="@drawable/bg_pill_track"
                         android:orientation="horizontal"
                         android:padding="3dp">
 
@@ -1609,7 +1681,7 @@
                 android:layout_marginTop="3dp"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.GroupMid"
+                app:shapeAppearance="@style/Shape.GroupBottom"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
@@ -1649,10 +1721,10 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="12dp"
                 app:cardBackgroundColor="@color/md_surface_container"
                 app:cardElevation="0dp"
-                app:shapeAppearance="@style/Shape.GroupBottom"
+                app:shapeAppearance="@style/Shape.RoundCard"
                 app:strokeWidth="0dp">
 
                 <LinearLayout
@@ -1665,9 +1737,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
-                        android:text="Speed &amp; VPS threads"
-                        android:textColor="@color/md_on_surface_variant"
-                        android:textSize="12sp" />
+                        android:text="Pacing &amp; VPS threads"
+                        android:textColor="@color/md_on_surface"
+                        android:textSize="15sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"

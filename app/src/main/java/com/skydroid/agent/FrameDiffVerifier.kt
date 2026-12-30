@@ -67,7 +67,7 @@ object FrameDiffVerifier {
 
     /** Samples an evenly spaced [gridW]x[gridH] ARGB grid from [bmp] with zero extra Bitmap allocations. */
     fun sampleBitmap(bmp: Bitmap, gridW: Int = 16, gridH: Int = 16): IntArray {
-        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return IntArray(0)
+        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0 || bmp.config == Bitmap.Config.HARDWARE) return IntArray(0)
         val w = gridW.coerceIn(1, 64)
         val h = gridH.coerceIn(1, 64)
         val out = IntArray(w * h)
@@ -117,22 +117,20 @@ object FrameDiffVerifier {
      */
     fun recordFrame(sample: IntArray, threshold: Float = DEFAULT_THRESHOLD): DiffResult? {
         if (sample.isEmpty()) return null
-        val prev = synchronized(lock) {
-            val old = previousSample
+        return synchronized(lock) {
+            val prev = previousSample
             previousSample = sample.copyOf()
-            old
-        } ?: return null
-        val mad = computeMad(prev, sample)
-        val changed = mad >= threshold
-        val note = formatDiffNote(changed, mad)
-        val badge = formatBadge(changed)
-        synchronized(lock) {
+            if (prev == null) return@synchronized null
+            val mad = computeMad(prev, sample)
+            val changed = mad >= threshold
+            val note = formatDiffNote(changed, mad)
+            val badge = formatBadge(changed)
             lastDiffMad = mad
             lastChanged = changed
             lastDiffNote = note
             noChangeStreak = if (changed) 0 else (noChangeStreak + 1)
+            DiffResult(changed, mad, note, badge)
         }
-        return DiffResult(changed, mad, note, badge)
     }
 
     fun reset() {

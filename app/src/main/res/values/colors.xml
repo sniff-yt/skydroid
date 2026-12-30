@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Material 3 Expressive Matte OLED Obsidian + Cobalt/Emerald/Indigo Accents -->
-    <color name="md_surface">#090B0E</color>
-    <color name="md_surface_container_low">#111419</color>
-    <color name="md_surface_container">#181C23</color>
+    <!-- Material 3 Expressive Matte OLED Obsidian + AA-accessible Cobalt/Emerald/Indigo Accents -->
+    <color name="md_surface">#040507</color>
+    <color name="md_surface_container_low">#101318</color>
+    <color name="md_surface_container">#171B22</color>
     <color name="md_surface_container_high">#212630</color>
     <color name="md_surface_container_highest">#2C3340</color>
-    <color name="md_outline_variant">#313949</color>
+    <color name="md_outline_variant">#343D4F</color>
 
-    <color name="md_primary">#4E8DF5</color>
+    <color name="md_primary">#2E72EE</color>
     <color name="md_on_primary">#FFFFFF</color>
-    <color name="md_primary_container">#182B48</color>
+    <color name="md_primary_container">#152A4A</color>
     <color name="md_on_primary_container">#DCE9FF</color>
 
     <color name="md_secondary">#34C77B</color>
@@ -30,5 +30,5 @@
     <color name="md_error_container">#3A191A</color>
 
     <color name="md_on_surface">#F4F6FA</color>
-    <color name="md_on_surface_variant">#949CAB</color>
+    <color name="md_on_surface_variant">#A3ABB8</color>
 </resources>

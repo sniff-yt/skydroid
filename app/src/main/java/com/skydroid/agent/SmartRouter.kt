@@ -11,12 +11,14 @@ data class RouteDecision(
 /**
  * Smart Auto-Router that picks the best available provider/model for each turn:
  * 1. Custom OpenAI-compatible key (if configured and user chose Custom/Auto/Keyless)
- * 2. Fast live Vision model for Vision/Game steps (openrouter/free -> particle-1 -> gemma4:31b)
- * 3. Sub-second text model for Fast UI steps (upstage/solar-mini-4-5-free -> kilo-auto/free)
- * 4. Downloaded Local Phone AI if cloud endpoints are on cooldown
+ * 2. Round-robin live Vision model for Vision/Game steps (particle-1 -> openrouter/free -> gemma4:31b)
+ * 3. Sub-second text model for Fast UI steps (upstage/solar-mini-4-5-free -> beam -> kilo-auto/free)
+ * 4. Downloaded Local Phone AI ONLY when vision is NOT required (never blind games!)
  * 5. Ollama VPS fallback
  */
 object SmartRouter {
+    private val visionCursor = java.util.concurrent.atomic.AtomicInteger(0)
+
     private val visionCandidates = listOf(
         CloudPreset("particle-ai/particle-1:free", "Particle 1 Free", ProviderCatalog.KILO_BASE, null, true, "0.8s · Vision"),
         CloudPreset("openrouter/free", "OpenRouter Free", ProviderCatalog.KILO_BASE, null, true, "Vision"),
@@ -57,13 +59,17 @@ object SmartRouter {
             return RouteDecision(ProviderType.PHONE_LOCAL, Prefs.getPhoneModel(ctx), "Phone Local selected")
         }
 
-        // 2 & 3. Pick fastest live Vision or Text cloud model skipping cooled-down hosts AND models.
+        // 2 & 3. Pick live Vision (round-robin to spread free limits!) or Text cloud model.
         val pool = if (requireVision) visionCandidates else fastTextCandidates
-        val liveCloud = pool.firstOrNull { preset ->
+        val healthy = pool.filter { preset ->
             val authForHost = hasKiloKey && preset.endpoint == ProviderCatalog.KILO_BASE
             !AiClient.isHostOnCooldown(preset.endpoint, hasApiKey = authForHost) &&
-                !AiClient.isModelOnCooldown(preset.endpoint, preset.id)
+                !AiClient.isModelOnCooldown(preset.endpoint, preset.id, hasApiKey = authForHost)
         }
+        val liveCloud = if (healthy.isNotEmpty()) {
+            if (requireVision) healthy[Math.floorMod(visionCursor.getAndIncrement(), healthy.size)]
+            else healthy.first()
+        } else null
         if (liveCloud != null) {
             val routeProvider = when {
                 hasKiloKey && liveCloud.endpoint == ProviderCatalog.KILO_BASE -> ProviderType.KILO
@@ -78,15 +84,15 @@ object SmartRouter {
             )
         }
 
-        // 4. All free cloud hosts on cooldown: try Custom key if available, then Phone Local, then VPS.
+        // 4. All free cloud hosts on cooldown: try Custom key or VPS; never silently fall back to blind Phone Local for Vision!
         if (hasCustomKey) {
             return RouteDecision(ProviderType.CUSTOM, Prefs.getCustomModel(ctx), "Cloud cooldown → Custom API")
         }
-        if (hasDownloadedPhone) {
-            return RouteDecision(ProviderType.PHONE_LOCAL, Prefs.getPhoneModel(ctx), "Cloud cooldown → Phone Local")
-        }
         if (hasVps) {
             return RouteDecision(ProviderType.OLLAMA, Prefs.getModel(ctx), "Cloud cooldown → Ollama VPS")
+        }
+        if (hasDownloadedPhone && !requireVision) {
+            return RouteDecision(ProviderType.PHONE_LOCAL, Prefs.getPhoneModel(ctx), "Cloud cooldown → Phone Local")
         }
 
         // Default fallback so caller handles friendly cooldown message cleanly.

@@ -95,7 +95,36 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         fun isStickDragInGame(nx1: Float, ny1: Float, nx2: Float, ny2: Float): Boolean {
             if (nx1 !in 20f..400f || ny1 !in 460f..980f) return false
             val dist = kotlin.math.hypot((nx2 - nx1).toDouble(), (ny2 - ny1).toDouble())
-            return dist in 18.0..320.0
+            return dist in 18.0..480.0
+        }
+
+        /** Top 6% status bar strip where double-tap triggers screen-off on Vivo OriginOS / Android. */
+        fun isStatusBarZone(py: Float, screenH: Int): Boolean =
+            screenH > 0 && py < (screenH * 0.06f)
+
+        /** Matches Android home launchers where double-tapping empty wallpaper turns the screen off. */
+        fun isLauncherPackage(pkg: String): Boolean {
+            val l = pkg.lowercase()
+            return l.contains("launcher") ||
+                l.contains("miui.home") ||
+                l.contains("trebuchet") ||
+                l.contains("nexuslauncher")
+        }
+
+        /**
+         * Prevents blind text-only models and unsafe screen zones from firing double-tap-to-sleep!
+         */
+        fun shouldGuardDoubleTap(
+            modelHasVision: Boolean,
+            pkg: String,
+            py: Float,
+            screenH: Int,
+            hasClickableNode: Boolean
+        ): Boolean {
+            if (!modelHasVision) return true
+            if (isStatusBarZone(py, screenH)) return true
+            if (isLauncherPackage(pkg) && !hasClickableNode) return true
+            return false
         }
     }
 
@@ -172,6 +201,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private var lastTapNoChange = false
     private var stickNoChangeStreak = 0
     private var lastActionWasStickMove = false
+    private var currentModelHasVision = true
     private var lastActionBadge = ""
     private var isExpanded = false
     private var lastScreenshotAt = 0L
@@ -956,6 +986,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             mainHandler.post { setBuddyPassThrough(false) }
         }
         releaseWakeLock()
+        SkyDroidImeService.instance?.releaseAllHeldKeys()
         annotator.reset()
         FrameDiffVerifier.reset()
         activeSubBoxes = emptyList()
@@ -1120,33 +1151,51 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 var consecutiveErrors = 0
                 var badFormatHint = ""
                 var lastActionWasInteractive = false
+                var minCloudGapMs = if (isGame && provider in listOf(ProviderType.KEYLESS, ProviderType.KILO)) 1600L else 0L
+                var lastCloudCallAt = 0L
+                var limitWaits = 0
+                var blindRetries = 0
+                currentModelHasVision = modelHasVision
 
                 while (isActive && (maxSteps == 0 || step < maxSteps)) {
                     // Keep Vivo OriginOS / Android Doze from killing long-running sessions.
                     acquireWakeLock()
                     refreshScreenSize()
 
-                    // Never target or screenshot SkyDroid itself while the user glances at Chat.
+                    // Never target or screenshot SkyDroid itself, SystemUI, or null windows blindly.
                     val target = resolveExternalTarget()
-                    if (target == null && isSelfForeground()) {
+                    if (target == null) {
                         setStatus("Waiting…", running = true)
                         delay(450)
                         continue
                     }
 
                     step++
-                    val activePkg = target?.pkg.orEmpty()
+                    val activePkg = target.pkg
                     val gameProfile = if (isGame) {
                         GameKnowledge.resolve(Prefs.getGameProfile(this@SkyDroidAccessibilityService), activePkg, cleanGoal)
                     } else null
                     activeGameProfile = gameProfile
 
-                    val uiBoxes = if (isGame || target == null) {
+                    val uiBoxes = if (isGame) {
                         emptyList()
                     } else {
                         collectUiBoxes(target.root, limit = 24)
                     }
                     val useUiBoxes = !isGame && uiBoxes.size >= 3
+                    if (!modelHasVision && (isGame || !useUiBoxes)) {
+                        blindRetries++
+                        if (blindRetries >= 2) {
+                            val msg = "Text-only model (${activeLabel}) can't see this screen or game — pick a Vision model in Models or open an app with readable buttons. Stopped safely to prevent accidental taps."
+                            ChatStore.add(ChatRole.ERROR, msg)
+                            setStatus("Paused · no vision", running = false, isError = true)
+                            return@launch
+                        }
+                        delay(400)
+                        continue
+                    }
+                    blindRetries = 0
+
                     val fineGridNow = Prefs.isFineGridEnabled(this@SkyDroidAccessibilityService)
                     activeBoxes = when {
                         useUiBoxes -> uiBoxes
@@ -1194,6 +1243,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                             continue
                         }
                         capFailures = 0
+                        if (screenshotGapMs > 900L) {
+                            screenshotGapMs = (screenshotGapMs - 120L).coerceAtLeast(900L)
+                        }
                         jpg = cap.jpeg
                         reflexTarget = cap.reflexTarget
                         diffResult = if (FrameDiffVerifier.lastDiffNote.isNotEmpty() && lastActionWasInteractive) {
@@ -1218,16 +1270,18 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     // Optional ultra-fast Game Mode Reflex pre-step tap on bright moving target
                     if (isGame && Prefs.isReflexModeEnabled(this@SkyDroidAccessibilityService) && reflexTarget != null) {
                         val menuPlayVisible = activePkg.contains("roblox", ignoreCase = true) &&
-                            findMenuActionNode(target?.root) != null
+                            findMenuActionNode(target.root) != null
                         if (!menuPlayVisible && !isSelfForeground()) {
                             val (rx, ry) = reflexTarget
                             val rpx = toScreenX(rx)
                             val rpy = toScreenY(ry)
-                            moveVirtualCursor(rpx, rpy, ripple = true, waitGlide = false)
-                            if (dispatchTap(rpx, rpy, 48L)) {
-                                history.add("reflex(${rx.toInt()},${ry.toInt()})")
-                                lastActionBadge = "OK"
-                                setStatus("#$step · REFLEX", running = true)
+                            if (!isStatusBarZone(rpy, screenH)) {
+                                moveVirtualCursor(rpx, rpy, ripple = true, waitGlide = false)
+                                if (dispatchTap(rpx, rpy, 48L)) {
+                                    history.add("reflex(${rx.toInt()},${ry.toInt()})")
+                                    lastActionBadge = "OK"
+                                    setStatus("#$step · REFLEX", running = true)
+                                }
                             }
                         }
                     }
@@ -1268,6 +1322,15 @@ class SkyDroidAccessibilityService : AccessibilityService() {
 
                     val note = listOf(baseNote, macroHint).filter { it.isNotBlank() }.joinToString(" | ")
 
+                    // Adaptive cloud pacing prevents burning free per-minute rate limits during fast movement.
+                    if (minCloudGapMs > 0L && lastCloudCallAt > 0L) {
+                        val elapsed = System.currentTimeMillis() - lastCloudCallAt
+                        if (elapsed < minCloudGapMs) {
+                            setStatus("#$step · pacing…", running = true)
+                            delay(minCloudGapMs - elapsed)
+                        }
+                    }
+
                     val modeTag = if (useVision) "Vision" else "Fast UI"
                     val badgePart = if (lastActionBadge.isNotEmpty()) " · $lastActionBadge" else ""
                     setStatus(
@@ -1275,6 +1338,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         running = true
                     )
 
+                    lastCloudCallAt = System.currentTimeMillis()
                     val batch = try {
                         withContext(Dispatchers.IO) {
                             aiClient.nextActions(
@@ -1296,13 +1360,25 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     } catch (e: Exception) {
                         consecutiveErrors++
                         val err = e.message ?: "Request failed"
+                        if (minCloudGapMs > 0L && (err.contains("429") || err.contains("limit", true))) {
+                            minCloudGapMs = (minCloudGapMs + 750L).coerceAtMost(4500L)
+                        }
                         if (AiClient.isNonRetryableError(err)) {
+                            val rem = AiClient.shortestCooldownRemainingMs()
+                            if (isGame && rem in 1_000L..60_000L && limitWaits < 2) {
+                                limitWaits++
+                                val waitSec = (rem / 1000L).coerceAtLeast(1L)
+                                ChatStore.add(ChatRole.SYSTEM, "Rate limit window — auto-resuming in ${waitSec}s ($limitWaits/2).")
+                                setStatus("Limit · wait ${waitSec}s", running = true, isError = true)
+                                delay(rem + 1200L)
+                                continue
+                            }
                             ChatStore.add(ChatRole.ERROR, err)
                             setStatus("Paused · limit", running = false, isError = true)
                             return@launch
                         }
                         if (err.startsWith("Non-JSON") || err.startsWith("Empty model")) {
-                            badFormatHint = "Reply ONLY JSON: {\"action\":\"tap\",\"box\":1}"
+                            badFormatHint = "Reply ONLY JSON: {\"action\":\"tap\",\"box\":2}"
                         }
                         ChatStore.add(ChatRole.ERROR, "Step #$step retry ($consecutiveErrors): $err")
                         setStatus("Retry #$consecutiveErrors", running = true, isError = true)
@@ -1316,11 +1392,16 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     }
 
                     consecutiveErrors = 0
+                    limitWaits = 0
+                    if (minCloudGapMs > 1600L) {
+                        minCloudGapMs = (minCloudGapMs - 250L).coerceAtLeast(1600L)
+                    }
                     if (!isActive) break
-                    val firstAct = batch.actions.first()
+                    val actionsToRun = if (!modelHasVision) batch.actions.take(1) else batch.actions
+                    val firstAct = actionsToRun.first()
                     val llmMs = batch.latencyMs
 
-                    if (!isGame && batch.actions.size == 1 && firstAct.action == "done" &&
+                    if (!isGame && actionsToRun.size == 1 && firstAct.action == "done" &&
                         (lastSummary.contains("FAIL") || lastSummary.startsWith("open_BLOCKED") || lastSummary == "no_input_focus")
                     ) {
                         badFormatHint = "Task not done yet because $lastSummary. Fix it first."
@@ -1329,7 +1410,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         continue
                     }
 
-                    val sig = batch.actions.joinToString("|") {
+                    val sig = actionsToRun.joinToString("|") {
                         "${it.action}:${it.box}:${it.subBox}:${it.x.toInt()}:${it.y.toInt()}:${it.text}:${it.key}:${it.app}:${it.macro}"
                     }
                     if (sig == lastSig) repeats++ else { lastSig = sig; repeats = 0 }
@@ -1339,17 +1420,21 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     var doneNote: String? = null
                     var executedInteractive = false
                     lastActionWasStickMove = false
-                    for ((idx, act) in batch.actions.withIndex()) {
+                    for ((idx, act) in actionsToRun.withIndex()) {
                         if (!isActive) break
                         if (act.action in INTERACTIVE_ACTIONS) executedInteractive = true
-                        val s = executeAction(act, activePkg, target?.root)
+                        val s = executeAction(act, activePkg, target.root)
                         summaries.add(s)
                         history.add(s)
                         if (!isGame && act.action == "done") {
                             doneNote = act.note.ifBlank { "Task completed." }
                             break
                         }
-                        if (idx < batch.actions.lastIndex) delay(28L)
+                        if (idx < actionsToRun.lastIndex) {
+                            val next = actionsToRun[idx + 1]
+                            val safeGap = if ((act.action == "tap" && next.action == "tap") && isLauncherPackage(activePkg)) 460L else 28L
+                            delay(safeGap)
+                        }
                     }
                     lastActionWasInteractive = executedInteractive
 
@@ -1678,16 +1763,29 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 annotator.recordTap(nx, ny)
                 val px = toScreenX(nx)
                 val py = toScreenY(ny)
+                val hasNode = hasClickableNodeAt(px, py, targetRoot)
+                val guard = shouldGuardDoubleTap(currentModelHasVision, activePkg, py, screenH, hasNode)
                 moveVirtualCursor(px, py, ripple = true)
                 buddyGlideAndBoop(px, py)
-                val ok1 = dispatchTap(px, py, 52L)
-                delay(70L)
-                moveVirtualCursor(px, py, ripple = true)
-                val ok2 = dispatchTap(px, py, 52L)
                 val label = if (act.box > 0) "box#${act.box}" else "(${nx.toInt()},${ny.toInt()})"
-                val ok = ok1 || ok2
-                lastActionBadge = if (ok) "OK" else "FAIL"
-                if (ok) "2x $label" else "2x_FAIL $label"
+                if (guard) {
+                    if (isStatusBarZone(py, screenH) || (!hasNode && isLauncherPackage(activePkg))) {
+                        lastActionBadge = "OK"
+                        "2x_BLOCKED(sleep_guard) $label"
+                    } else {
+                        val ok = dispatchTap(px, py, 78L)
+                        lastActionBadge = if (ok) "OK" else "FAIL"
+                        if (ok) "tap_safe(no_2x) $label" else "tap_FAIL $label"
+                    }
+                } else {
+                    val ok1 = dispatchTap(px, py, 52L)
+                    delay(70L)
+                    moveVirtualCursor(px, py, ripple = true)
+                    val ok2 = dispatchTap(px, py, 52L)
+                    val ok = ok1 || ok2
+                    lastActionBadge = if (ok) "OK" else "FAIL"
+                    if (ok) "2x $label" else "2x_FAIL $label"
+                }
             }
         }
         "rapid_tap" -> {
@@ -1700,17 +1798,31 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 annotator.recordTap(nx, ny)
                 val px = toScreenX(nx)
                 val py = toScreenY(ny)
-                val n = act.count.coerceIn(2, 12)
-                val gap = act.ms.coerceIn(48L, 260L)
-                var hits = 0
-                buddyGlideAndBoop(px, py)
-                repeat(n) {
-                    moveVirtualCursor(px, py, ripple = true)
-                    if (dispatchTap(px, py, 48L)) hits++
-                    delay(gap.coerceAtLeast(22L))
+                val hasNode = hasClickableNodeAt(px, py, targetRoot)
+                val guard = shouldGuardDoubleTap(currentModelHasVision, activePkg, py, screenH, hasNode)
+                if (guard) {
+                    buddyGlideAndBoop(px, py)
+                    if (isStatusBarZone(py, screenH) || (!hasNode && isLauncherPackage(activePkg))) {
+                        lastActionBadge = "OK"
+                        "rapid_BLOCKED(sleep_guard)"
+                    } else {
+                        val ok = dispatchTap(px, py, 78L)
+                        lastActionBadge = if (ok) "OK" else "FAIL"
+                        if (ok) "tap_safe(no_rapid)" else "tap_FAIL"
+                    }
+                } else {
+                    val n = act.count.coerceIn(2, 12)
+                    val gap = act.ms.coerceIn(48L, 260L)
+                    var hits = 0
+                    buddyGlideAndBoop(px, py)
+                    repeat(n) {
+                        moveVirtualCursor(px, py, ripple = true)
+                        if (dispatchTap(px, py, 48L)) hits++
+                        delay(gap.coerceAtLeast(22L))
+                    }
+                    lastActionBadge = if (hits > 0) "OK" else "FAIL"
+                    "rapid $hits/$n"
                 }
-                lastActionBadge = if (hits > 0) "OK" else "FAIL"
-                "rapid $hits/$n"
             }
         }
         "long_press", "hold" -> {
@@ -1747,7 +1859,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             if (asStickDrag) {
                 lastActionWasStickMove = true
                 moveVirtualCursor(x2, y2, ripple = true, waitGlide = false)
-                val holdMs = act.ms.coerceIn(480L, 2500L)
+                val holdMs = act.ms.coerceIn(480L, 3000L)
                 val ok = dispatchJoystickHold(x1, y1, x2, y2, holdMs)
                 lastActionBadge = if (ok) "OK" else "FAIL"
                 if (ok) "stick_drag ${holdMs}ms" else "stick_drag_FAIL"
@@ -1762,14 +1874,14 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         "move" -> {
             val dir = act.key.ifBlank { act.text }.ifBlank { "up" }.lowercase().trim()
             annotator.recordKey(dir)
-            val res = pressVirtualKey(dir, act.ms.coerceIn(450L, 2800L), targetRoot)
+            val res = pressVirtualKey(dir, act.ms.coerceIn(450L, 3500L), targetRoot)
             lastActionBadge = if (res.ok) "OK" else "FAIL"
             res.label
         }
         "move_jump" -> {
             val dir = act.key.ifBlank { act.text }.ifBlank { "up" }.lowercase().trim()
             annotator.recordKey("$dir+JUMP")
-            val res = moveAndJump(dir, act.ms.coerceIn(480L, 2600L))
+            val res = moveAndJump(dir, act.ms.coerceIn(480L, 3200L))
             lastActionBadge = if (res.ok) "OK" else "FAIL"
             res.label
         }
@@ -1890,6 +2002,32 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             }
         }
         return null
+    }
+
+    /** Checks whether a visible enabled clickable node exists under (px, py) without clicking it. */
+    private fun hasClickableNodeAt(px: Float, py: Float, targetRoot: AccessibilityNodeInfo?): Boolean {
+        val root = targetRoot ?: resolveExternalTarget()?.root ?: return false
+        val rect = Rect()
+        val q = ArrayDeque<AccessibilityNodeInfo>()
+        q.add(root)
+        var visited = 0
+        while (q.isNotEmpty() && visited < 220) {
+            val node = q.removeFirst()
+            visited++
+            node.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0 &&
+                rect.contains(px.toInt(), py.toInt()) && node.isVisibleToUser && node.isEnabled
+            ) {
+                // Skip full-screen launcher workspace container itself!
+                val fullScreen = rect.width() >= (screenW * 0.9f) && rect.height() >= (screenH * 0.85f)
+                if (node.isClickable && !fullScreen) return true
+                val cc = node.childCount
+                for (i in 0 until cc) {
+                    runCatching { node.getChild(i) }.getOrNull()?.let { q.add(it) }
+                }
+            }
+        }
+        return false
     }
 
     /** Fallback for App Mode & stuck menus: walks visible nodes at (px, py) and invokes ACTION_CLICK on closest clickable ancestor. */
@@ -2217,7 +2355,17 @@ class SkyDroidAccessibilityService : AccessibilityService() {
      */
     private suspend fun pressVirtualKey(key: String, holdMs: Long, targetRoot: AccessibilityNodeInfo?): KeyResult {
         when (key) {
-            "back", "escape", "esc" -> {
+            "escape", "esc" -> {
+                if (activeGameMode) {
+                    val ime = SkyDroidImeService.instance
+                    if (ime != null && ime.sendKey("esc", holdMs.coerceIn(50L, 150L))) {
+                        return KeyResult(true, "ime_key(esc)")
+                    }
+                }
+                val ok = performGlobalAction(GLOBAL_ACTION_BACK)
+                return KeyResult(ok, if (ok) "key(back)" else "key_FAIL(back)")
+            }
+            "back" -> {
                 val ok = performGlobalAction(GLOBAL_ACTION_BACK)
                 return KeyResult(ok, if (ok) "key(back)" else "key_FAIL(back)")
             }
@@ -2257,10 +2405,12 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             val fx = toScreenX(hud.fireNx)
             val fy = toScreenY(hud.fireNy)
             val baseR = (0.145f * screenW.coerceAtMost(screenH)).coerceIn(85f, 240f)
+            val edgeX = (screenW * 0.035f).coerceAtLeast(18f)
+            val edgeY = (screenH * 0.06f).coerceAtLeast(28f)
             if (moveVec != null) {
-                val stickHold = holdMs.coerceIn(450L, 2800L)
-                val ex = (sx + moveVec.first * baseR).coerceIn(4f, (screenW - 5).toFloat())
-                val ey = (sy + moveVec.second * baseR).coerceIn(4f, (screenH - 5).toFloat())
+                val stickHold = holdMs.coerceIn(450L, 3500L)
+                val ex = (sx + moveVec.first * baseR).coerceIn(edgeX, (screenW - edgeX).coerceAtLeast(edgeX + 1f))
+                val ey = (sy + moveVec.second * baseR).coerceIn(edgeY, (screenH - edgeY).coerceAtLeast(edgeY + 1f))
                 val endNx = (ex * 1000f / screenW.coerceAtLeast(1)).coerceIn(0f, 1000f)
                 val endNy = (ey * 1000f / screenH.coerceAtLeast(1)).coerceIn(0f, 1000f)
                 annotator.recordSwipe(hud.stickNx, hud.stickNy, endNx, endNy)
@@ -2279,7 +2429,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 "fire", "attack", "e", "f" -> {
                     annotator.recordTap(hud.fireNx, hud.fireNy)
                     moveVirtualCursor(fx, fy, ripple = true, waitGlide = false)
-                    val ok = dispatchTap(fx, fy, holdMs.coerceIn(68L, 600L))
+                    val ok = dispatchTap(fx, fy, holdMs.coerceIn(68L, 1800L))
                     return KeyResult(ok, if (ok) "action($key)" else "action_FAIL($key)")
                 }
                 "play", "start" -> {
@@ -2441,6 +2591,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             setTitle("SkyDroid demo pad")
         }
 
+        val baseFlags = params.flags
+        val activePassthroughs = java.util.concurrent.atomic.AtomicInteger(0)
         container.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
@@ -2449,7 +2601,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     downAt = System.currentTimeMillis()
                     true
                 }
+                android.view.MotionEvent.ACTION_CANCEL -> true
                 android.view.MotionEvent.ACTION_UP -> {
+                    refreshScreenSize()
                     val upAt = System.currentTimeMillis()
                     val upX = ev.rawX
                     val upY = ev.rawY
@@ -2472,22 +2626,29 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     MacroRecorder.recordStep(step)
                     pill.text = "Done Demo (${MacroRecorder.activeStepCount()})"
 
-                    // Pass gesture straight through to the underlying game/app immediately
+                    // Pass gesture straight through without ever getting stuck FLAG_NOT_TOUCHABLE
                     scope.launch {
                         if (demoOverlay !== container || !container.isAttachedToWindow) return@launch
-                        val prevFlags = params.flags
-                        params.flags = prevFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        runCatching { wm.updateViewLayout(container, params) }
-                        delay(16L)
-                        if (isSwipe) {
-                            dispatchSwipe(downX, downY, upX, upY, holdMs.coerceIn(90L, 1500L))
-                        } else {
-                            dispatchTap(downX, downY, holdMs.coerceIn(52L, 1200L))
-                        }
-                        delay(24L)
-                        if (demoOverlay === container && container.isAttachedToWindow) {
-                            params.flags = prevFlags
+                        if (activePassthroughs.incrementAndGet() == 1) {
+                            params.flags = baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             runCatching { wm.updateViewLayout(container, params) }
+                        }
+                        try {
+                            delay(16L)
+                            if (isSwipe) {
+                                dispatchSwipe(downX, downY, upX, upY, holdMs.coerceIn(90L, 1500L))
+                            } else {
+                                dispatchTap(downX, downY, holdMs.coerceIn(52L, 1200L))
+                            }
+                            delay(24L)
+                        } finally {
+                            if (activePassthroughs.decrementAndGet() <= 0 &&
+                                demoOverlay === container && container.isAttachedToWindow
+                            ) {
+                                activePassthroughs.set(0)
+                                params.flags = baseFlags
+                                runCatching { wm.updateViewLayout(container, params) }
+                            }
                         }
                     }
                     true

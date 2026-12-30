@@ -25,22 +25,23 @@ class HttpProviderException(
     val code: Int,
     val model: String,
     val endpoint: String,
-    val rawBody: String
+    val rawBody: String,
+    val retryAfterMs: Long = 0L
 ) : RuntimeException("HTTP $code ($model): ${rawBody.take(120)}")
 
 /**
  * Unified AI client with AUTOMATIC INSTANT FAILOVER across live free models:
- * - If an anonymous endpoint hits PROMOTION_MODEL_LIMIT_REACHED / account quota / 402 FREE_LIMIT,
- *   the entire host is put on cooldown so remaining models on that host are skipped immediately.
- * - If a single model hits transient 429/5xx, timeout, or non-JSON, it rotates to the next model.
+ * - If an anonymous endpoint hits explicit PROMOTION_MODEL_LIMIT_REACHED / sign-up / 402 FREE_LIMIT,
+ *   the anonymous host is put on cooldown so remaining anonymous models on that host are skipped.
+ * - Authenticated API keys and per-model cooldowns stay isolated so a single bad model never locks out others.
  */
 class AiClient(
     private val ollama: OllamaClient = OllamaClient(),
     private val nowMs: () -> Long = { System.currentTimeMillis() }
 ) {
     companion object {
-        const val PROMOTION_COOLDOWN_MS = 10L * 60L * 1000L // 10 min for account/promo limit
-        const val FREE_WINDOW_COOLDOWN_MS = 45L * 1000L     // 45s for Pollinations network window
+        const val PROMOTION_COOLDOWN_MS = 4L * 60L * 1000L  // 4 min for anonymous account/promo limit
+        const val FREE_WINDOW_COOLDOWN_MS = 45L * 1000L     // 45s for short rolling window
         const val MODEL_ERROR_COOLDOWN_MS = 90L * 1000L     // 90s for dead/503/504/timeout model
 
         const val FRIENDLY_KILO_LIMIT_MSG =
@@ -56,15 +57,16 @@ class AiClient(
             modelCooldowns.clear()
         }
 
-        fun modelCooldownKey(endpoint: String, modelId: String): String =
-            "${extractHost(endpoint)}|${modelId.lowercase()}"
+        fun modelCooldownKey(endpoint: String, modelId: String, hasApiKey: Boolean = false): String =
+            "${if (hasApiKey) "auth" else "anon"}|${extractHost(endpoint)}|${modelId.lowercase()}"
 
         fun isModelOnCooldown(
             endpoint: String,
             modelId: String,
-            currentTimeMs: Long = System.currentTimeMillis()
+            currentTimeMs: Long = System.currentTimeMillis(),
+            hasApiKey: Boolean = false
         ): Boolean {
-            val key = modelCooldownKey(endpoint, modelId)
+            val key = modelCooldownKey(endpoint, modelId, hasApiKey)
             val until = modelCooldowns[key] ?: return false
             if (currentTimeMs >= until) {
                 modelCooldowns.remove(key, until)
@@ -81,22 +83,68 @@ class AiClient(
         fun cooldownKey(endpoint: String, hasApiKey: Boolean): String =
             "${if (hasApiKey) "auth" else "anon"}|${extractHost(endpoint)}"
 
+        /** Returns the shortest active host cooldown remaining in ms (0 if none active). */
+        fun shortestCooldownRemainingMs(currentTimeMs: Long = System.currentTimeMillis()): Long {
+            var best = Long.MAX_VALUE
+            for ((k, until) in hostCooldowns) {
+                val rem = until - currentTimeMs
+                if (rem <= 0L) hostCooldowns.remove(k, until)
+                else if (rem < best) best = rem
+            }
+            return if (best == Long.MAX_VALUE) 0L else best
+        }
+
+        /** Human-readable cooldown banner string for UI pills (null when no cloud host is locked). */
+        fun activeCooldownSummary(currentTimeMs: Long = System.currentTimeMillis()): String? {
+            var label: String? = null
+            var best = Long.MAX_VALUE
+            for ((k, until) in hostCooldowns) {
+                val rem = until - currentTimeMs
+                if (rem <= 0L) {
+                    hostCooldowns.remove(k, until)
+                } else if (rem < best) {
+                    best = rem
+                    val host = k.substringAfter('|')
+                    label = when {
+                        host.contains("kilo") -> "Kilo"
+                        host.contains("llm7") -> "LLM7"
+                        host.contains("pollinations") -> "Pollinations"
+                        else -> host.substringBefore('.')
+                    }
+                }
+            }
+            if (label == null || best == Long.MAX_VALUE) return null
+            val sec = (best / 1000L).coerceAtLeast(1L)
+            val fmt = if (sec >= 60L) "${sec / 60L}m${(sec % 60L).toString().padStart(2, '0')}s" else "${sec}s"
+            return "$label limit · $fmt"
+        }
+
+        /** Strips dangerous blind multi-taps and raw (500,500) defaults from text-only Phone Local outputs. */
+        fun sanitizeLocalActions(actions: List<AgentAction>, gameMode: Boolean): List<AgentAction> {
+            val first = actions.firstOrNull() ?: return listOf(AgentAction("wait", ms = 500L))
+            return when (first.action) {
+                "double_tap", "rapid_tap" -> {
+                    if (first.box > 0) listOf(first.copy(action = "tap", count = 1, ms = 80L))
+                    else listOf(AgentAction("wait", ms = 400L, note = "blocked_blind_double_tap"))
+                }
+                "tap", "hold", "long_press" -> {
+                    if (!gameMode && first.box <= 0) listOf(AgentAction("wait", ms = 400L, note = "need_box_id"))
+                    else listOf(first.copy(count = 1))
+                }
+                else -> listOf(first)
+            }
+        }
+
         fun isPromotionOrAccountLimit(message: String, httpCode: Int = 0): Boolean {
             val l = message.lowercase()
             if (l.contains("promotion_model_limit_reached")) return true
-            if (httpCode == 429 || l.contains("http 429") || l.contains("rate limit") || l.contains("quota") || l.contains("allowance")) {
+            if (httpCode == 429 || l.contains("http 429") || l.contains("quota") || l.contains("allowance")) {
                 return l.contains("sign up") ||
                     l.contains("signup") ||
-                    l.contains("limit reached") ||
-                    l.contains("limit_reached") ||
                     l.contains("free token allowance") ||
                     l.contains("allowance has been reached") ||
-                    l.contains("daily limit") ||
-                    l.contains("credits") ||
-                    l.contains("insufficient") ||
-                    l.contains("free tier") ||
-                    l.contains("quota exceeded") ||
-                    l.contains("account limit")
+                    l.contains("account limit") ||
+                    l.contains("insufficient credits")
             }
             return false
         }
@@ -153,8 +201,8 @@ class AiClient(
         hostCooldowns[cooldownKey(endpoint, hasApiKey)] = until
     }
 
-    private fun recordModelCooldown(endpoint: String, modelId: String, durationMs: Long) {
-        modelCooldowns[modelCooldownKey(endpoint, modelId)] = nowMs() + durationMs
+    private fun recordModelCooldown(endpoint: String, modelId: String, hasApiKey: Boolean, durationMs: Long) {
+        modelCooldowns[modelCooldownKey(endpoint, modelId, hasApiKey)] = nowMs() + durationMs
     }
 
     private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean, gameProfile: GameProfile? = null): String = if (gameMode) {
@@ -166,17 +214,17 @@ class AiClient(
             append(
                 """
                 ZERO thinking. Never output done. If you see a PLAY/JOIN/START button, tap its exact center (x,y) FIRMLY once and wait 1500ms.
-                MOVEMENT: NEVER single-tap the left joystick! Use "move" (holds stick out) or "move_jump" (walk+jump). Use right-side "swipe" only to look/turn camera.
+                MOVEMENT: NEVER single-tap the left joystick! Chain 2-3 move actions in "actions" with ms 1400-2200 to save API calls!
                 Output ONLY valid JSON:
-                {"action":"move","dir":"up|down|left|right|up_left|up_right","ms":800}
-                {"action":"move_jump","dir":"up","ms":800}
+                {"actions":[{"action":"move","dir":"up","ms":1600},{"action":"move_jump","dir":"up","ms":1200}]}
+                {"action":"move","dir":"up|down|left|right|up_left|up_right","ms":1600}
+                {"action":"move_jump","dir":"up","ms":1400}
                 {"action":"tap","x":500,"y":650}
                 {"action":"tap","box":14}
-                {"actions":[{"action":"tap","box":14},{"action":"tap","box":18}]}
                 {"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
-                {"action":"hold","x":740,"y":580,"ms":800}
+                {"action":"hold","x":740,"y":580,"ms":1200}
                 {"action":"swipe","x":650,"y":450,"x2":820,"y2":450,"ms":220}
-                {"action":"key","key":"space|e|f|w|a|s|d","ms":750}
+                {"action":"key","key":"space|e|f|w|a|s|d","ms":1200}
                 {"action":"wait","ms":1200}
                 """.trimIndent()
             )
@@ -211,7 +259,7 @@ class AiClient(
         lines.joinToString("\n")
     }
 
-    /** Ultra-compact prompt tailored for tiny on-device models (SmolLM 135M / Qwen2.5 0.5B, ekv1280). */
+    /** Ultra-compact SAFE prompt for text-only on-device models (never baits rapid_tap/double_tap on box 1 status bar!). */
     private fun compactLocalPrompt(
         gameMode: Boolean,
         hideOpen: Boolean,
@@ -222,11 +270,11 @@ class AiClient(
         extraNote: String
     ): String = buildString {
         if (gameMode) {
-            append("Reply ONLY ONE JSON:\n")
-            append("""{"action":"tap","box":1} or {"action":"rapid_tap","box":1,"count":4,"ms":60} or {"action":"swipe","from_box":18,"to_box":6} or {"action":"hold","box":17,"ms":500} or {"action":"key","key":"space"}""")
+            append("Reply ONLY ONE JSON (NEVER rapid_tap or double_tap):\n")
+            append("""{"action":"move","dir":"up","ms":1200} or {"action":"move_jump","dir":"up","ms":1000} or {"action":"key","key":"space"}""")
         } else {
-            append("Reply ONLY ONE JSON:\n")
-            append("""{"action":"tap","box":1} or {"action":"swipe","from_box":10,"to_box":3} or {"action":"type","text":"hi"} or {"action":"key","key":"back"}""")
+            append("Reply ONLY ONE JSON (NEVER rapid_tap or double_tap):\n")
+            append("""{"action":"tap","box":2} or {"action":"swipe","from_box":10,"to_box":3} or {"action":"type","text":"hi"} or {"action":"key","key":"back"}""")
             if (!hideOpen) append(""" or {"action":"open","app":"settings"}""")
             append(""" or {"action":"done","note":"ok"}""")
         }
@@ -309,20 +357,21 @@ class AiClient(
         var lastErr: Exception? = null
         var attempts = 0
         var skippedCooldown = 0
+        var skippedHostLimit = false
         var sawKiloLimit = false
         var sawAnyLimit = false
+        var sawNonLimitError = false
         val limit = maxAttempts.coerceAtLeast(1)
 
         for (c in candidates) {
             if (attempts >= limit) break
             val hasKey = hasApiKeyFor(c)
-            // Respect anonymous host cooldowns AND per-model cooldowns (e.g. openrouter/free 504).
-            if ((!hasKey && isEndpointOnCooldown(c.endpoint, hasApiKey = false)) ||
-                isModelOnCooldown(c.endpoint, c.id, nowMs())
-            ) {
+            val hostLimited = !hasKey && isEndpointOnCooldown(c.endpoint, hasApiKey = false)
+            if (hostLimited || isModelOnCooldown(c.endpoint, c.id, nowMs(), hasApiKey = hasKey)) {
                 skippedCooldown++
-                if (c.endpoint.contains("kilo.ai", ignoreCase = true) && isEndpointOnCooldown(c.endpoint, hasApiKey = false)) {
-                    sawKiloLimit = true
+                if (hostLimited) {
+                    skippedHostLimit = true
+                    if (c.endpoint.contains("kilo.ai", ignoreCase = true)) sawKiloLimit = true
                 }
                 continue
             }
@@ -331,40 +380,67 @@ class AiClient(
                 return fn(c) to c
             } catch (e: Exception) {
                 lastErr = e
-                val httpCode = (e as? HttpProviderException)?.code ?: 0
-                val inspectText = (e as? HttpProviderException)?.rawBody ?: e.message.orEmpty()
+                val httpEx = e as? HttpProviderException
+                val httpCode = httpEx?.code ?: 0
+                val inspectText = httpEx?.rawBody ?: e.message.orEmpty()
+                val retryAfterMs = (httpEx?.retryAfterMs ?: 0L).coerceIn(0L, 10L * 60L * 1000L)
                 val isKilo = c.endpoint.contains("kilo.ai", ignoreCase = true)
 
                 if (isPromotionOrAccountLimit(inspectText, httpCode)) {
                     sawAnyLimit = true
-                    if (isKilo) sawKiloLimit = true
-                    // Only put anonymous endpoints on host-wide cooldown; authenticated keys keep normal error reporting.
+                    if (isKilo && !hasKey) sawKiloLimit = true
                     if (!hasKey) {
-                        recordCooldown(c.endpoint, hasApiKey = false, durationMs = PROMOTION_COOLDOWN_MS)
+                        recordCooldown(
+                            c.endpoint,
+                            hasApiKey = false,
+                            durationMs = if (retryAfterMs > 0L) retryAfterMs else PROMOTION_COOLDOWN_MS
+                        )
+                    } else {
+                        recordModelCooldown(
+                            c.endpoint, c.id, hasApiKey = true,
+                            durationMs = if (retryAfterMs > 0L) retryAfterMs else FREE_WINDOW_COOLDOWN_MS
+                        )
                     }
                 } else if (isShortWindowLimit(inspectText, httpCode)) {
                     sawAnyLimit = true
                     if (!hasKey) {
-                        recordCooldown(c.endpoint, hasApiKey = false, durationMs = FREE_WINDOW_COOLDOWN_MS)
+                        recordCooldown(
+                            c.endpoint,
+                            hasApiKey = false,
+                            durationMs = if (retryAfterMs > 0L) retryAfterMs else FREE_WINDOW_COOLDOWN_MS
+                        )
                     }
                 } else if (httpCode in listOf(502, 503, 504) || e is java.net.SocketTimeoutException) {
-                    recordModelCooldown(c.endpoint, c.id, MODEL_ERROR_COOLDOWN_MS)
+                    sawNonLimitError = true
+                    recordModelCooldown(c.endpoint, c.id, hasApiKey = hasKey, durationMs = MODEL_ERROR_COOLDOWN_MS)
                 } else if (httpCode == 429) {
                     sawAnyLimit = true
-                    if (isKilo && inspectText.contains("promotion", ignoreCase = true)) {
+                    if (isKilo && !hasKey && inspectText.contains("promotion", ignoreCase = true)) {
                         sawKiloLimit = true
+                        recordCooldown(c.endpoint, hasApiKey = false, durationMs = PROMOTION_COOLDOWN_MS)
                     } else {
-                        recordModelCooldown(c.endpoint, c.id, FREE_WINDOW_COOLDOWN_MS)
+                        recordModelCooldown(
+                            c.endpoint, c.id, hasApiKey = hasKey,
+                            durationMs = if (retryAfterMs > 0L) retryAfterMs else FREE_WINDOW_COOLDOWN_MS
+                        )
                     }
+                } else {
+                    sawNonLimitError = true
                 }
             }
         }
 
-        if (sawKiloLimit || (sawAnyLimit && (attempts == 0 || lastErr is HttpProviderException || lastErr?.message?.contains("429") == true))) {
+        if (sawKiloLimit && !sawNonLimitError) {
+            throw buildFriendlyLimitError(sawKiloLimit = true)
+        }
+        if (sawAnyLimit && !sawNonLimitError) {
+            throw buildFriendlyLimitError(sawKiloLimit)
+        }
+        if (skippedHostLimit && attempts == 0) {
             throw buildFriendlyLimitError(sawKiloLimit)
         }
         if (skippedCooldown > 0 && attempts == 0) {
-            throw buildFriendlyLimitError(sawKiloLimit)
+            throw RuntimeException("All cloud models are cooling down for a few seconds — retry shortly or switch model.")
         }
         throw lastErr ?: RuntimeException("All providers failed")
     }
@@ -486,13 +562,14 @@ class AiClient(
             val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
             val localPrompt = compactLocalPrompt(gameMode, hideOpen, goal, activeApp, boxTable, history, extraNote)
             val (raw, dt) = LocalPhoneEngine.generate(ctx, preset, localPrompt, deterministic = true)
-            return ActionBatch(ollama.parseActions(raw), raw.take(140), dt, preset.label)
+            val safeActions = sanitizeLocalActions(ollama.parseActions(raw), gameMode)
+            return ActionBatch(safeActions, raw.take(140), dt, "${preset.label} (text-only)")
         }
 
         val sys = systemPrompt(gameMode, hideOpen, gameProfile)
         val user = buildString {
             append("GOAL: ").append(goal)
-            if (deviceContext.isNotBlank()) append("\nPHONE: ").append(deviceContext)
+            if (!gameMode && deviceContext.isNotBlank()) append("\nPHONE: ").append(deviceContext)
             if (activeApp.isNotBlank()) append("\nAPP: ").append(activeApp)
             if (boxTable.isNotBlank()) append("\nBOXES: ").append(boxTable)
             if (uiHints.isNotBlank()) append("\nUI: ").append(uiHints)
@@ -513,7 +590,8 @@ class AiClient(
             ProviderCatalog.findKeyless(decision?.modelId ?: Prefs.getKeylessModel(ctx))
         }
         val chain = if (activeKiloKey != null) {
-            listOf(primary)
+            val siblings = ProviderCatalog.KILO_MODELS.filter { !requireVision || it.supportsVision }
+            (listOf(primary) + siblings).distinctBy { "${it.endpoint}|${it.id}" }
         } else {
             ProviderCatalog.failoverChain(primary, requireVision)
         }
@@ -563,16 +641,16 @@ class AiClient(
             (endpoint.contains("kilo.ai") || endpoint.contains("openrouter.ai"))
 
         val t0 = System.currentTimeMillis()
-        var respPair = executeOpenAiCall(endpoint, bearerKey, model, system, userContent, maxTokens, temp, supportsReasoningFlag)
-        if (supportsReasoningFlag && (respPair.first == 400 || respPair.first == 422)) {
-            if (respPair.second.contains("reasoning", ignoreCase = true)) {
-                respPair = executeOpenAiCall(endpoint, bearerKey, model, system, userContent, maxTokens, temp, includeNoReasoning = false)
+        var respTriple = executeOpenAiCall(endpoint, bearerKey, model, system, userContent, maxTokens, temp, supportsReasoningFlag)
+        if (supportsReasoningFlag && (respTriple.first == 400 || respTriple.first == 422)) {
+            if (respTriple.second.contains("reasoning", ignoreCase = true)) {
+                respTriple = executeOpenAiCall(endpoint, bearerKey, model, system, userContent, maxTokens, temp, includeNoReasoning = false)
             }
         }
 
-        val (code, raw) = respPair
+        val (code, raw, retryAfterMs) = respTriple
         if (code !in 200..299) {
-            throw HttpProviderException(code, model, endpoint, raw)
+            throw HttpProviderException(code, model, endpoint, raw, retryAfterMs)
         }
         if (!raw.trimStart().startsWith("{")) {
             throw RuntimeException("Non-JSON HTTP reply ($model)")
@@ -598,7 +676,7 @@ class AiClient(
         maxTokens: Int,
         temp: Double,
         includeNoReasoning: Boolean
-    ): Pair<Int, String> {
+    ): Triple<Int, String, Long> {
         val payload = JSONObject().apply {
             put("model", model)
             put("max_tokens", maxTokens)
@@ -615,13 +693,15 @@ class AiClient(
         val rb = Request.Builder()
             .url(endpoint)
             .header("Content-Type", "application/json")
-            .header("User-Agent", "SkyDroid/3.5")
+            .header("User-Agent", "SkyDroid/3.8")
             .post(payload.toString().toRequestBody(jsonMedia))
         if (!bearerKey.isNullOrBlank()) {
             rb.header("Authorization", "Bearer $bearerKey")
         }
         http.newCall(rb.build()).execute().use { resp ->
-            return resp.code to resp.body?.string().orEmpty()
+            val retrySec = resp.header("Retry-After")?.trim()?.toLongOrNull() ?: 0L
+            val retryMs = if (retrySec > 0L) (retrySec * 1000L).coerceAtMost(10L * 60L * 1000L) else 0L
+            return Triple(resp.code, resp.body?.string().orEmpty(), retryMs)
         }
     }
 }

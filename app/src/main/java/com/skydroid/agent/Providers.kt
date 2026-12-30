@@ -109,14 +109,15 @@ object ProviderCatalog {
     fun findPhoneModel(id: String): PhoneModelPreset =
         PHONE_LOCAL_MODELS.firstOrNull { it.id == id } ?: PHONE_LOCAL_MODELS[1]
 
-    /** Builds ordered automatic failover list starting with [primary], matching vision requirement first. */
+    /** Builds ordered automatic failover list starting with [primary]. In vision mode, never append blind text-only models! */
     fun failoverChain(primary: CloudPreset, requireVision: Boolean): List<CloudPreset> {
         val pool = if (requireVision) {
-            KEYLESS_CLOUD_MODELS.filter { it.supportsVision } + KEYLESS_CLOUD_MODELS.filter { !it.supportsVision }
+            KEYLESS_CLOUD_MODELS.filter { it.supportsVision }
         } else {
             // Put fastest text models right behind primary for sub-second recovery!
             KEYLESS_CLOUD_MODELS.filter { !it.supportsVision } + KEYLESS_CLOUD_MODELS.filter { it.supportsVision }
         }
-        return (listOf(primary) + pool).distinctBy { "${it.endpoint}|${it.id}" }
+        val base = if (requireVision && !primary.supportsVision) pool else (listOf(primary) + pool)
+        return base.distinctBy { "${it.endpoint}|${it.id}" }
     }
 }

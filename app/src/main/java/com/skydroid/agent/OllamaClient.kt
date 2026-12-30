@@ -91,17 +91,17 @@ Use open ONLY if the target app is not already the current APP. Otherwise tap th
 
     private val gameSystemPrompt = """
 Play this Android game using your AI-only virtual mouse & keyboard on the 0..1000 grid.
-NO thinking. Never output done. NEVER single-tap the left joystick; use move (holds stick out) or move_jump.
-Output ONE JSON action:
-{"action":"move","dir":"up|down|left|right|up_left|up_right","ms":800}
-{"action":"move_jump","dir":"up","ms":800}
+NO thinking. Never output done. NEVER single-tap the left joystick; use move (1400-2200ms) or burst actions to save turns!
+Output ONLY valid JSON:
+{"action":"move","dir":"up|down|left|right|up_left|up_right","ms":1600}
+{"actions":[{"action":"move","dir":"up","ms":1500},{"action":"move_jump","dir":"up","ms":1200}]}
+{"action":"move_jump","dir":"up","ms":1400}
 {"action":"tap","x":820,"y":760}
 {"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
-{"action":"hold","x":740,"y":580,"ms":800}
+{"action":"hold","x":740,"y":580,"ms":1200}
 {"action":"swipe","x":650,"y":450,"x2":820,"y2":450,"ms":220}
-{"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":500}
-{"action":"key","key":"space|e|f|w|a|s|d","ms":750}
-{"action":"wait","ms":150}
+{"action":"key","key":"space|e|f|w|a|s|d","ms":1200}
+{"action":"wait","ms":200}
 """.trimIndent()
 
     private fun pickBestModel(models: List<String>, preferred: String): String? {
@@ -425,7 +425,11 @@ Output ONE JSON action:
         } else {
             str("text", str("query", str("value", str("cmd", ""))))
         }
-        val defaultMs = if (inferred == "move" || inferred == "move_jump" || inferred == "key") 750f else 350f
+        val defaultMs = when (inferred) {
+            "move", "move_jump" -> 1400f
+            "key" -> 750f
+            else -> 350f
+        }
         return AgentAction(
             action = inferred,
             x = num("x", 500f).coerceIn(0f, 1000f),
@@ -489,7 +493,11 @@ Output ONE JSON action:
             o.strOrDefault("text", o.strOrDefault("query", o.strOrDefault("value", o.strOrDefault("cmd", ""))))
         }
         val keyVal = o.strOrDefault("key", o.strOrDefault("dir", o.strOrDefault("direction", "")))
-        val defaultMs = if (actName == "move" || actName == "move_jump" || actName == "key") 750f else 350f
+        val defaultMs = when (actName) {
+            "move", "move_jump" -> 1400f
+            "key" -> 750f
+            else -> 350f
+        }
         return AgentAction(
             action = actName,
             x = o.numOrDefault("x", 500f).coerceIn(0f, 1000f),

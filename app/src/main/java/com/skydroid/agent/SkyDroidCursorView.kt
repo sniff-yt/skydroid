@@ -20,12 +20,13 @@ class SkyDroidCursorView @JvmOverloads constructor(
     attrs: android.util.AttributeSet? = null
 ) : View(context, attrs) {
 
+    private val d = resources.displayMetrics.density
     private var rippleProgress = 1f
     private var rippleAnim: ValueAnimator? = null
 
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 4f
+        strokeWidth = 2f * d
     }
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -33,18 +34,18 @@ class SkyDroidCursorView @JvmOverloads constructor(
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.parseColor("#4E8DF5")
+        color = Color.parseColor("#2E72EE")
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.WHITE
-        strokeWidth = 3f
+        strokeWidth = 1.6f * d
         strokeJoin = Paint.Join.ROUND
     }
     private val arrow = Path()
 
     fun triggerClickRipple(gameMode: Boolean) {
-        fillPaint.color = Color.parseColor(if (gameMode) "#8E82FF" else "#4E8DF5")
+        fillPaint.color = Color.parseColor(if (gameMode) "#8E82FF" else "#2E72EE")
         rippleAnim?.cancel()
         rippleProgress = 0f
         // Crisp press-dip bounce so every tap visually pops like a live cursor click!
@@ -78,7 +79,7 @@ class SkyDroidCursorView @JvmOverloads constructor(
 
         if (rippleProgress < 1f) {
             val alpha = ((1f - rippleProgress) * 235).toInt().coerceIn(0, 255)
-            val rad = 8f + rippleProgress * (minOf(width, height) * 0.36f)
+            val rad = (4f * d) + rippleProgress * (minOf(width, height) * 0.36f)
             ripplePaint.color = Color.argb(
                 alpha,
                 Color.red(fillPaint.color),
@@ -90,11 +91,13 @@ class SkyDroidCursorView @JvmOverloads constructor(
 
         // Shadow slightly offset
         val s = minOf(width, height) * 0.48f
+        val ox = 1.2f * d
+        val oy = 1.8f * d
         arrow.reset()
-        arrow.moveTo(tipX + 2f, tipY + 3f)
-        arrow.lineTo(tipX + 2f + s * 0.72f, tipY + 3f + s * 0.45f)
-        arrow.lineTo(tipX + 2f + s * 0.40f, tipY + 3f + s * 0.52f)
-        arrow.lineTo(tipX + 2f + s * 0.28f, tipY + 3f + s * 0.85f)
+        arrow.moveTo(tipX + ox, tipY + oy)
+        arrow.lineTo(tipX + ox + s * 0.72f, tipY + oy + s * 0.45f)
+        arrow.lineTo(tipX + ox + s * 0.40f, tipY + oy + s * 0.52f)
+        arrow.lineTo(tipX + ox + s * 0.28f, tipY + oy + s * 0.85f)
         arrow.close()
         canvas.drawPath(arrow, shadowPaint)
 

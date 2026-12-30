@@ -34,15 +34,47 @@ class SkyDroidImeService : InputMethodService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeKeyRunnables = HashMap<Int, MutableList<Runnable>>()
+    private val activeKeyMeta = HashMap<Int, Pair<Long, Int>>() // keyCode -> (downTime, source)
 
     override fun onCreate() {
         super.onCreate()
         instance = this
     }
 
+    fun releaseAllHeldKeys() {
+        mainHandler.post {
+            activeKeyRunnables.values.flatten().forEach { mainHandler.removeCallbacks(it) }
+            activeKeyRunnables.clear()
+            val ic = currentInputConnection
+            if (ic != null) {
+                val now = SystemClock.uptimeMillis()
+                for ((kc, meta) in activeKeyMeta) {
+                    runCatching {
+                        ic.sendKeyEvent(
+                            KeyEvent(meta.first, now, KeyEvent.ACTION_UP, kc, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, meta.second)
+                        )
+                    }
+                }
+            }
+            activeKeyMeta.clear()
+        }
+    }
+
     override fun onDestroy() {
-        mainHandler.removeCallbacksAndMessages(null)
+        activeKeyRunnables.values.flatten().forEach { mainHandler.removeCallbacks(it) }
         activeKeyRunnables.clear()
+        val ic = currentInputConnection
+        if (ic != null) {
+            val now = SystemClock.uptimeMillis()
+            for ((kc, meta) in activeKeyMeta) {
+                runCatching {
+                    ic.sendKeyEvent(
+                        KeyEvent(meta.first, now, KeyEvent.ACTION_UP, kc, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, meta.second)
+                    )
+                }
+            }
+        }
+        activeKeyMeta.clear()
         instance = null
         super.onDestroy()
     }
@@ -113,6 +145,12 @@ class SkyDroidImeService : InputMethodService() {
         }
         return try {
             activeKeyRunnables.remove(keyCode)?.forEach { mainHandler.removeCallbacks(it) }
+            activeKeyMeta.remove(keyCode)?.let { old ->
+                runCatching {
+                    val now = SystemClock.uptimeMillis()
+                    ic.sendKeyEvent(KeyEvent(old.first, now, KeyEvent.ACTION_UP, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, old.second))
+                }
+            }
             val downTime = SystemClock.uptimeMillis()
             val down = KeyEvent(
                 downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0,
@@ -120,6 +158,7 @@ class SkyDroidImeService : InputMethodService() {
             )
             val sentDown = ic.sendKeyEvent(down)
             if (!sentDown) return false
+            activeKeyMeta[keyCode] = downTime to source
 
             val tasks = mutableListOf<Runnable>()
             val totalHold = holdMs.coerceIn(30L, 2500L)
@@ -131,12 +170,14 @@ class SkyDroidImeService : InputMethodService() {
                 val tick = Runnable {
                     runCatching {
                         val now = SystemClock.uptimeMillis()
-                        currentInputConnection?.sendKeyEvent(
-                            KeyEvent(
-                                downTime, now, KeyEvent.ACTION_DOWN, keyCode, rCount,
-                                0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source
+                        if (currentInputConnection === ic) {
+                            ic.sendKeyEvent(
+                                KeyEvent(
+                                    downTime, now, KeyEvent.ACTION_DOWN, keyCode, rCount,
+                                    0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source
+                                )
                             )
-                        )
+                        }
                     }
                 }
                 tasks.add(tick)
@@ -146,9 +187,10 @@ class SkyDroidImeService : InputMethodService() {
             }
             val upTask = Runnable {
                 activeKeyRunnables.remove(keyCode)
+                activeKeyMeta.remove(keyCode)
                 runCatching {
                     val now = SystemClock.uptimeMillis()
-                    currentInputConnection?.sendKeyEvent(
+                    ic.sendKeyEvent(
                         KeyEvent(
                             downTime, now, KeyEvent.ACTION_UP, keyCode, 0,
                             0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source

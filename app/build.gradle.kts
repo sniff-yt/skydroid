@@ -11,8 +11,8 @@ android {
         applicationId = "com.skydroid.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 17
-        versionName = "3.7.0"
+        versionCode = 18
+        versionName = "3.8.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

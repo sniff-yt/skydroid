@@ -127,9 +127,11 @@ class SkyDroidUnitTest {
         assertTrue(ProviderCatalog.findKeyless("particle-ai/particle-1:free").supportsVision)
         assertTrue(ProviderCatalog.findKeyless("gemma4:31b").supportsVision)
         assertFalse(ProviderCatalog.findKilo("upstage/solar-mini-4-5-free").supportsVision)
-        val chain = ProviderCatalog.failoverChain(ProviderCatalog.findKeyless("gemma4:31b"), requireVision = true)
-        assertEquals("gemma4:31b", chain.first().id)
-        assertTrue(chain.size >= 8)
+        val visionChain = ProviderCatalog.failoverChain(ProviderCatalog.findKeyless("gemma4:31b"), requireVision = true)
+        assertEquals("gemma4:31b", visionChain.first().id)
+        assertTrue(visionChain.isNotEmpty() && visionChain.all { it.supportsVision })
+        val textChain = ProviderCatalog.failoverChain(ProviderCatalog.findKeyless("upstage/solar-mini-4-5-free"), requireVision = false)
+        assertTrue(textChain.size >= 8)
     }
 
     @Test
@@ -654,7 +656,7 @@ class SkyDroidUnitTest {
         val m1 = client.parseAction("""{"action":"move","dir":"up"}""")
         assertEquals("move", m1.action)
         assertEquals("up", m1.key)
-        assertEquals(750L, m1.ms)
+        assertEquals(1400L, m1.ms)
 
         val m2 = client.parseAction("""{"action":"walk","direction":"forward_right","ms":950}""")
         assertEquals("move", m2.action)
@@ -672,10 +674,70 @@ class SkyDroidUnitTest {
         assertEquals("left", m4.key)
         assertEquals(600L, m4.ms)
 
-        // Key default hold bumped to 750ms for games
+        // Key default hold stays 750ms for keys
         val k1 = client.parseAction("""{"action":"key","key":"w"}""")
         assertEquals("key", k1.action)
         assertEquals("w", k1.key)
         assertEquals(750L, k1.ms)
+    }
+
+    @Test
+    fun sleepGuard_blocksBlindModelStatusBarAndEmptyLauncher() {
+        // Blind (text-only) model must ALWAYS be guarded from double/rapid-tapping
+        assertTrue(SkyDroidAccessibilityService.shouldGuardDoubleTap(false, "com.roblox.client", 800f, 2400, true))
+        // Status bar strip (top 6%) must ALWAYS be guarded
+        assertTrue(SkyDroidAccessibilityService.shouldGuardDoubleTap(true, "com.roblox.client", 60f, 2400, true))
+        // Vivo OriginOS empty launcher wallpaper must be guarded
+        assertTrue(SkyDroidAccessibilityService.shouldGuardDoubleTap(true, "com.bbk.launcher2", 1200f, 2400, false))
+        // Real clickable icon on launcher or in-game Vision target is allowed
+        assertFalse(SkyDroidAccessibilityService.shouldGuardDoubleTap(true, "com.bbk.launcher2", 1200f, 2400, true))
+        assertFalse(SkyDroidAccessibilityService.shouldGuardDoubleTap(true, "com.roblox.client", 1200f, 2400, false))
+    }
+
+    @Test
+    fun sanitizeLocalActions_blocksBlindDoubleRapidTapAndRawCoords() {
+        val blockedRapid = AiClient.sanitizeLocalActions(
+            listOf(AgentAction("rapid_tap", x = 500f, y = 500f, box = -1, count = 8)),
+            gameMode = false
+        )
+        assertEquals("wait", blockedRapid.first().action)
+
+        val downgradedBox = AiClient.sanitizeLocalActions(
+            listOf(AgentAction("double_tap", box = 4, count = 2)),
+            gameMode = false
+        )
+        assertEquals("tap", downgradedBox.first().action)
+        assertEquals(4, downgradedBox.first().box)
+
+        val blockedRawTap = AiClient.sanitizeLocalActions(
+            listOf(AgentAction("tap", x = 500f, y = 500f, box = -1)),
+            gameMode = false
+        )
+        assertEquals("wait", blockedRawTap.first().action)
+    }
+
+    @Test
+    fun cooldownSummary_formatsMinutesAndSecondsCleanly() {
+        AiClient.clearCooldowns()
+        try {
+            assertNull(AiClient.activeCooldownSummary(1_000L))
+            val ai = AiClient(client, nowMs = { 1_000L })
+            val kilo = CloudPreset("particle-ai/particle-1:free", "Particle", ProviderCatalog.KILO_BASE, null, true, "t")
+            runCatching {
+                ai.executeWithFailover(listOf(kilo)) {
+                    throw HttpProviderException(
+                        429, kilo.id, kilo.endpoint,
+                        """{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED","message":"Sign up"}}"""
+                    )
+                }
+            }
+            val summary = AiClient.activeCooldownSummary(1_000L)
+            assertTrue(summary != null && summary.startsWith("Kilo limit ·"))
+            assertTrue(AiClient.shortestCooldownRemainingMs(1_000L) > 0L)
+            // Authenticated Kilo key bypasses anonymous host cooldown!
+            assertFalse(AiClient.isModelOnCooldown(ProviderCatalog.KILO_BASE, kilo.id, 1_000L, hasApiKey = true))
+        } finally {
+            AiClient.clearCooldowns()
+        }
     }
 }

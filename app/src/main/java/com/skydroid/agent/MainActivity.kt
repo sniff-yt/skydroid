@@ -59,8 +59,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvEmptyProvider: TextView
     private lateinit var chipTestAi: MaterialButton
     private lateinit var chipDemoSettings: MaterialButton
+    private lateinit var bannerLimitRecovery: LinearLayout
+    private lateinit var tvLimitBanner: TextView
+    private lateinit var btnRecModels: TextView
+    private lateinit var btnRecKey: TextView
+    private lateinit var btnRecLocal: TextView
+    private lateinit var btnRecSlow: TextView
     private lateinit var chipRunMode: TextView
-    private lateinit var chipQuickTest: TextView
     private lateinit var chipTerminal: TextView
     private lateinit var chipGuide: TextView
     private lateinit var chipPlayArena: TextView
@@ -69,6 +74,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnChatSend: MaterialButton
 
     // Model Providers views
+    private lateinit var cardKeyless: com.google.android.material.card.MaterialCardView
+    private lateinit var cardKilo: com.google.android.material.card.MaterialCardView
+    private lateinit var cardPhone: com.google.android.material.card.MaterialCardView
+    private lateinit var cardOllama: com.google.android.material.card.MaterialCardView
+    private lateinit var cardCustom: com.google.android.material.card.MaterialCardView
     private lateinit var tvActiveProviderPill: TextView
     private lateinit var badgeKeyless: TextView
     private lateinit var tvKeylessNote: TextView
@@ -204,14 +214,25 @@ class MainActivity : AppCompatActivity() {
         tvEmptyProvider = findViewById(R.id.tvEmptyProvider)
         chipTestAi = findViewById(R.id.chipTestAi)
         chipDemoSettings = findViewById(R.id.chipDemoSettings)
+        bannerLimitRecovery = findViewById(R.id.bannerLimitRecovery)
+        tvLimitBanner = findViewById(R.id.tvLimitBanner)
+        btnRecModels = findViewById(R.id.btnRecModels)
+        btnRecKey = findViewById(R.id.btnRecKey)
+        btnRecLocal = findViewById(R.id.btnRecLocal)
+        btnRecSlow = findViewById(R.id.btnRecSlow)
         chipRunMode = findViewById(R.id.chipRunMode)
-        chipQuickTest = findViewById(R.id.chipQuickTest)
         chipTerminal = findViewById(R.id.chipTerminal)
         chipGuide = findViewById(R.id.chipGuide)
         chipPlayArena = findViewById(R.id.chipPlayArena)
         chipClear = findViewById(R.id.chipClear)
         etChatInput = findViewById(R.id.etChatInput)
         btnChatSend = findViewById(R.id.btnChatSend)
+
+        cardKeyless = findViewById(R.id.cardKeyless)
+        cardKilo = findViewById(R.id.cardKilo)
+        cardPhone = findViewById(R.id.cardPhone)
+        cardOllama = findViewById(R.id.cardOllama)
+        cardCustom = findViewById(R.id.cardCustom)
 
         tvActiveProviderPill = findViewById(R.id.tvActiveProviderPill)
         badgeKeyless = findViewById(R.id.badgeKeyless)
@@ -273,7 +294,8 @@ class MainActivity : AppCompatActivity() {
     private fun attachResponsiveTouch() {
         listOf(
             btnToggleIsland, btnTabChat, btnTabModels, btnTabSetup,
-            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipTerminal, chipGuide, chipPlayArena, chipClear, btnChatSend,
+            chipTestAi, chipDemoSettings, btnRecModels, btnRecKey, btnRecLocal, btnRecSlow,
+            chipRunMode, chipTerminal, chipGuide, chipPlayArena, chipClear, btnChatSend,
             btnUseKeyless, btnTestKeyless, btnUseKilo, btnTestKilo,
             btnPhoneAction, btnPhoneDelete, btnAutoConfig, btnPullModel, btnUseCustom, btnTestCustom,
             btnEnableAccess, btnRecordDemo, btnMacros, btnModeApp, btnModeGame
@@ -293,7 +315,32 @@ class MainActivity : AppCompatActivity() {
             sendChatPrompt("Reply in 4 words: SkyDroid AI is working!")
         }
         chipTestAi.setOnClickListener(pingAction)
-        chipQuickTest.setOnClickListener(pingAction)
+
+        btnRecModels.setOnClickListener { selectTab(1) }
+        btnRecKey.setOnClickListener {
+            selectTab(1)
+            etKiloKey.post {
+                etKiloKey.requestFocus()
+                panelModels.scrollTo(0, cardKilo.top)
+            }
+        }
+        btnRecLocal.setOnClickListener {
+            val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(this))
+            if (LocalPhoneEngine.isDownloaded(this, preset)) {
+                Prefs.setProvider(this, ProviderType.PHONE_LOCAL)
+                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Phone AI · ${preset.label} (text-only · sleep guard ON)")
+                refreshUI()
+            } else {
+                selectTab(1)
+                panelModels.post { panelModels.scrollTo(0, cardPhone.top) }
+            }
+        }
+        btnRecSlow.setOnClickListener {
+            Prefs.save(this, Prefs.getVpsUrl(this), speed = "deliberate")
+            spSpeed.setSelection(speeds.indexOf("deliberate").coerceAtLeast(0))
+            Toast.makeText(this, "Pacing set to Deliberate (saves free limits)", Toast.LENGTH_SHORT).show()
+            refreshUI()
+        }
 
         chipDemoSettings.setOnClickListener {
             val svc = SkyDroidAccessibilityService.instance
@@ -379,6 +426,7 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
         btnUseKeyless.setOnClickListener {
+            AiClient.clearCooldowns()
             val m = ProviderCatalog.KEYLESS_CLOUD_MODELS[spKeylessCloud.selectedItemPosition]
             Prefs.setKeylessModel(this, m.id)
             Prefs.setProvider(this, ProviderType.KEYLESS)
@@ -386,6 +434,7 @@ class MainActivity : AppCompatActivity() {
             refreshUI()
         }
         btnTestKeyless.setOnClickListener {
+            AiClient.clearCooldowns()
             val m = ProviderCatalog.KEYLESS_CLOUD_MODELS[spKeylessCloud.selectedItemPosition]
             Prefs.setKeylessModel(this, m.id)
             Prefs.setProvider(this, ProviderType.KEYLESS)
@@ -409,6 +458,7 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
         btnUseKilo.setOnClickListener {
+            AiClient.clearCooldowns()
             val m = ProviderCatalog.KILO_MODELS[spKiloModel.selectedItemPosition]
             Prefs.setKiloKey(this, etKiloKey.text?.toString().orEmpty())
             Prefs.setKiloModel(this, m.id)
@@ -417,6 +467,7 @@ class MainActivity : AppCompatActivity() {
             refreshUI()
         }
         btnTestKilo.setOnClickListener {
+            AiClient.clearCooldowns()
             val m = ProviderCatalog.KILO_MODELS[spKiloModel.selectedItemPosition]
             Prefs.setKiloKey(this, etKiloKey.text?.toString().orEmpty())
             Prefs.setKiloModel(this, m.id)
@@ -427,7 +478,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 3) Local Phone AI (on-device MediaPipe .task — NOT VPS!)
-        val phoneLabels = ProviderCatalog.PHONE_LOCAL_MODELS.map { "${it.label}  ·  ${it.sizeLabel}" }
+        val phoneLabels = ProviderCatalog.PHONE_LOCAL_MODELS.map { "${it.label} · ${it.sizeLabel} · Text-only" }
         spPhoneModel.adapter = darkSpinnerAdapter(phoneLabels)
         val pIdx = ProviderCatalog.PHONE_LOCAL_MODELS.indexOfFirst { it.id == Prefs.getPhoneModel(this) }.coerceAtLeast(0)
         spPhoneModel.setSelection(pIdx)
@@ -445,7 +496,7 @@ class MainActivity : AppCompatActivity() {
             Prefs.setPhoneModel(this, preset.id)
             if (LocalPhoneEngine.isDownloaded(this, preset)) {
                 Prefs.setProvider(this, ProviderType.PHONE_LOCAL)
-                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Phone AI · ${preset.label}")
+                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Phone AI · ${preset.label} (text-only · sleep guard ON)")
                 refreshUI()
             } else {
                 downloadPhoneModel(preset)
@@ -497,12 +548,14 @@ class MainActivity : AppCompatActivity() {
             Prefs.setCustomKey(this, etCustomKey.text?.toString().orEmpty())
         }
         btnUseCustom.setOnClickListener {
+            AiClient.clearCooldowns()
             saveCustom()
             Prefs.setProvider(this, ProviderType.CUSTOM)
             ChatStore.add(ChatRole.SYSTEM, "Switched to Custom API · ${Prefs.getCustomModel(this)}")
             refreshUI()
         }
         btnTestCustom.setOnClickListener {
+            AiClient.clearCooldowns()
             saveCustom()
             Prefs.setProvider(this, ProviderType.CUSTOM)
             refreshUI()
@@ -990,11 +1043,32 @@ class MainActivity : AppCompatActivity() {
             btnPhoneAction.text = if (downloaded) "Use On-Phone" else "Download (${preset.sizeLabel})"
             btnPhoneDelete.visibility = if (downloaded) View.VISIBLE else View.GONE
             tvPhoneStatus.text = if (downloaded) {
-                "Downloaded · runs offline on your phone"
+                "Text-only · offline · no Vision/Games · sleep guard ON"
             } else {
-                "Runs directly on your phone · Offline · No VPS"
+                "Text-only · no Vision/Games · sleep guard ON"
             }
+            tvPhoneStatus.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (downloaded) R.color.md_on_surface_variant else R.color.md_warning
+                )
+            )
         }
+    }
+
+    private fun styleProviderCard(
+        card: com.google.android.material.card.MaterialCardView,
+        useBtn: MaterialButton,
+        active: Boolean
+    ) {
+        val primary = ContextCompat.getColor(this, R.color.md_primary)
+        val onPrimary = ContextCompat.getColor(this, R.color.md_on_primary)
+        val inactiveBg = ContextCompat.getColor(this, R.color.md_surface_container_highest)
+        val onSurface = ContextCompat.getColor(this, R.color.md_on_surface)
+        card.strokeWidth = if (active) dp(1.5f.toInt().coerceAtLeast(2)) else 0
+        card.strokeColor = if (active) primary else 0
+        useBtn.backgroundTintList = android.content.res.ColorStateList.valueOf(if (active) primary else inactiveBg)
+        useBtn.setTextColor(if (active) onPrimary else onSurface)
     }
 
     private fun refreshUI() {
@@ -1003,6 +1077,9 @@ class MainActivity : AppCompatActivity() {
         val isGame = Prefs.isGameMode(this)
         val provider = Prefs.getProvider(this)
         val activeLabel = aiClient.activeLabel(this)
+        val hasVision = aiClient.supportsVision(this)
+        val capTag = if (hasVision) "Vision" else "Text-only"
+        val cooldownSummary = AiClient.activeCooldownSummary()
 
         val primary = ContextCompat.getColor(this, R.color.md_primary)
         val onPrimary = ContextCompat.getColor(this, R.color.md_on_primary)
@@ -1028,9 +1105,33 @@ class MainActivity : AppCompatActivity() {
         badgeOllama.visibility = if (provider == ProviderType.OLLAMA) View.VISIBLE else View.GONE
         badgeCustom.visibility = if (provider == ProviderType.CUSTOM) View.VISIBLE else View.GONE
 
-        tvActiveProviderPill.text = "Active: $activeLabel"
-        tvEmptyProvider.text = "$activeLabel\nAI-only keyboard & boxes active automatically."
+        styleProviderCard(cardKeyless, btnUseKeyless, provider == ProviderType.KEYLESS)
+        styleProviderCard(cardKilo, btnUseKilo, provider == ProviderType.KILO)
+        styleProviderCard(cardPhone, btnPhoneAction, provider == ProviderType.PHONE_LOCAL)
+        styleProviderCard(cardOllama, btnAutoConfig, provider == ProviderType.OLLAMA)
+        styleProviderCard(cardCustom, btnUseCustom, provider == ProviderType.CUSTOM)
+
+        tvActiveProviderPill.text = "Active: $activeLabel · $capTag" + (if (cooldownSummary != null) " · $cooldownSummary" else "")
+        tvActiveProviderPill.setTextColor(if (cooldownSummary != null || (isGame && !hasVision)) warn else ok)
+        tvEmptyProvider.text = if (provider == ProviderType.PHONE_LOCAL) {
+            "$activeLabel · Text-only\nSafe for app UI (double-tap sleep guard ON)."
+        } else {
+            "$activeLabel · $capTag\nAI-only keyboard & boxes active automatically."
+        }
         refreshPhoneCard()
+
+        // Conditional recovery bar (shown ONLY on cloud limit or blind Game Mode warning — zero permanent clutter)
+        when {
+            cooldownSummary != null -> {
+                bannerLimitRecovery.visibility = View.VISIBLE
+                tvLimitBanner.text = cooldownSummary
+            }
+            isGame && !hasVision -> {
+                bannerLimitRecovery.visibility = View.VISIBLE
+                tvLimitBanner.text = "No Vision in Game Mode"
+            }
+            else -> bannerLimitRecovery.visibility = View.GONE
+        }
 
         if (accessOn) {
             tvAccessStatus.text = "Connected"
@@ -1061,8 +1162,9 @@ class MainActivity : AppCompatActivity() {
         }
         updateGameHintText()
 
-        statusDotHeader.background = pillDrawable(if (accessOn) ok else primary)
-        tvSubtitle.text = activeLabel
+        val headerWarn = cooldownSummary != null || (isGame && !hasVision)
+        statusDotHeader.background = pillDrawable(if (headerWarn) warn else if (accessOn) ok else primary)
+        tvSubtitle.text = if (cooldownSummary != null) "$activeLabel · $cooldownSummary" else "$activeLabel · $capTag"
         btnToggleIsland.text = if (islandOn) "Hide" else "Buddy"
     }
 

@@ -79,6 +79,9 @@ class PlayArenaActivity : AppCompatActivity() {
     private var aiScore = 0
     private var roundResolved = false
     private var roundJob: Job? = null
+    private var tttJob: Job? = null
+    private var buddyRaceJob: Job? = null
+    private var raceGen = 0
     private var roundStartMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,6 +92,8 @@ class PlayArenaActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         roundJob?.cancel()
+        tttJob?.cancel()
+        buddyRaceJob?.cancel()
         handler.removeCallbacksAndMessages(null)
         scope.cancel()
         super.onDestroy()
@@ -307,6 +312,7 @@ class PlayArenaActivity : AppCompatActivity() {
     }
 
     private fun resetTtt() {
+        tttJob?.cancel()
         board.fill(0)
         tttActive = true
         tttThinking = false
@@ -327,12 +333,14 @@ class PlayArenaActivity : AppCompatActivity() {
 
         tttThinking = true
         buddy.mood = BuddyMood.THINKING
+        val boardSnap = board.copyOf()
         tvArenaStatus.text = if (tttUseCloudAi) "Buddy is thinking (Cloud AI)…" else "Buddy is thinking…"
 
-        scope.launch {
+        tttJob?.cancel()
+        tttJob = scope.launch {
             val (move, tag) = if (tttUseCloudAi) {
                 val t0 = System.currentTimeMillis()
-                val aiMove = withContext(Dispatchers.IO) { askCloudTttMove() }
+                val aiMove = withContext(Dispatchers.IO) { askCloudTttMove(boardSnap) }
                 if (aiMove != null && board[aiMove] == 0) {
                     aiMove to "Cloud AI ${System.currentTimeMillis() - t0}ms"
                 } else {
@@ -344,7 +352,7 @@ class PlayArenaActivity : AppCompatActivity() {
                 bestMinimaxMove() to "Smart"
             }
             tttThinking = false
-            if (!tttActive) return@launch
+            if (!tttActive || move !in 0..8 || board[move] != 0) return@launch
             placeMark(move, 2)
             if (!checkEndTtt()) {
                 buddy.mood = BuddyMood.GAME
@@ -353,8 +361,8 @@ class PlayArenaActivity : AppCompatActivity() {
         }
     }
 
-    private fun askCloudTttMove(): Int? = runCatching {
-        val bStr = board.mapIndexed { i, v ->
+    private fun askCloudTttMove(boardSnap: IntArray): Int? = runCatching {
+        val bStr = boardSnap.mapIndexed { i, v ->
             when (v) { 1 -> "X"; 2 -> "O"; else -> (i + 1).toString() }
         }.chunked(3).joinToString("/") { it.joinToString(",") }
         val (reply, _) = aiClient.chat(
@@ -362,7 +370,7 @@ class PlayArenaActivity : AppCompatActivity() {
             "Tic-Tac-Toe board (you are O, human is X, empty squares are numbers 1-9): $bStr. Pick the single best winning/blocking square number. Reply with ONLY one digit 1-9."
         )
         val digit = Regex("[1-9]").find(reply)?.value?.toIntOrNull() ?: return null
-        (digit - 1).takeIf { board[it] == 0 }
+        (digit - 1).takeIf { it in 0..8 && boardSnap[it] == 0 }
     }.getOrNull()
 
     private fun placeMark(idx: Int, player: Int) {
@@ -519,6 +527,9 @@ class PlayArenaActivity : AppCompatActivity() {
     }
 
     private fun startRace() {
+        raceGen++
+        buddyRaceJob?.cancel()
+        roundJob?.cancel()
         raceRunning = true
         raceRound = 0
         humanScore = 0
@@ -534,9 +545,10 @@ class PlayArenaActivity : AppCompatActivity() {
 
     private fun scheduleNextRound(delayMs: Long = 950L) {
         roundJob?.cancel()
+        val myGen = raceGen
         roundJob = scope.launch {
             delay(delayMs)
-            if (!raceRunning) return@launch
+            if (!raceRunning || myGen != raceGen) return@launch
             if (raceRound >= totalRounds) {
                 raceRunning = false
                 humanArena.clearTarget()
@@ -563,16 +575,18 @@ class PlayArenaActivity : AppCompatActivity() {
             updateRaceScore()
 
             // Launch Buddy AI in parallel!
-            launchBuddyRaceTurn(tx, ty)
+            launchBuddyRaceTurn(tx, ty, myGen)
         }
     }
 
-    private fun launchBuddyRaceTurn(trueTx: Float, trueTy: Float) {
+    private fun launchBuddyRaceTurn(trueTx: Float, trueTy: Float, myGen: Int) {
         val myRound = raceRound
-        scope.launch {
-            val (pred, label) = if (raceUseCloudVision) {
-                val frame = aiArena.renderSnapshotJpeg(240, 160)
-                val res = withContext(Dispatchers.IO) {
+        buddyRaceJob?.cancel()
+        buddyRaceJob = scope.launch {
+            val useVisionNow = raceUseCloudVision && Prefs.getProvider(this@PlayArenaActivity) != ProviderType.PHONE_LOCAL
+            val (pred, label) = if (useVisionNow) {
+                val frame = runCatching { aiArena.renderSnapshotJpeg(240, 160) }.getOrNull()
+                val res = if (frame != null) withContext(Dispatchers.IO) {
                     runCatching {
                         val batch = aiClient.nextActions(
                             this@PlayArenaActivity,
@@ -587,19 +601,19 @@ class PlayArenaActivity : AppCompatActivity() {
                         val act = batch.actions.first()
                         (act.x to act.y) to "${batch.modelUsed} ${batch.latencyMs}ms"
                     }.getOrNull()
-                }
+                } else null
                 if (res != null) res else {
-                    // Instant Reflex fallback if cloud offline/limited
-                    val ref = aiArena.runReflexTarget()
-                    (ref ?: (trueTx to trueTy)) to "Reflex fallback"
+                    val ref = runCatching { aiArena.runReflexTarget() }.getOrNull()
+                    val limitNote = AiClient.activeCooldownSummary()?.let { " · $it" }.orEmpty()
+                    (ref ?: (trueTx to trueTy)) to "Reflex fallback$limitNote"
                 }
             } else {
                 delay(Random.nextLong(290L, 480L))
-                val ref = aiArena.runReflexTarget() ?: (trueTx to trueTy)
-                ref to "Reflex"
+                val ref = runCatching { aiArena.runReflexTarget() }.getOrNull() ?: (trueTx to trueTy)
+                ref to if (raceUseCloudVision) "Reflex (Local is text-only)" else "Reflex"
             }
 
-            if (!raceRunning || roundResolved || myRound != raceRound) return@launch
+            if (!raceRunning || roundResolved || myGen != raceGen || myRound != raceRound) return@launch
             val (px, py) = pred
             val dist = hypot((px - trueTx).toDouble(), (py - trueTy).toDouble())
             if (dist <= 150.0) {
@@ -625,6 +639,7 @@ class PlayArenaActivity : AppCompatActivity() {
         private val targetColor: Int,
         private val onTapNorm: (Float, Float) -> Unit
     ) : View(context) {
+        private val d = resources.displayMetrics.density
         var hasTarget = false
             private set
         var tx = 500f
@@ -635,27 +650,29 @@ class PlayArenaActivity : AppCompatActivity() {
         private var rippleY = -1f
         private var rippleOk = true
         private var rippleAlpha = 0
+        private var clearRippleTask: Runnable? = null
 
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#111419") }
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#101318") }
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#2F3645")
-            strokeWidth = 3f
+            color = Color.parseColor("#343D4F")
+            strokeWidth = 1.2f * d
         }
         private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#949CAB")
-            textSize = 26f
+            color = Color.parseColor("#A3ABB8")
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11.5f, resources.displayMetrics)
             isFakeBoldText = true
         }
         private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = targetColor }
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
-            strokeWidth = 4f
+            strokeWidth = 2f * d
         }
         private val rect = RectF()
 
         fun setTarget(nx: Float, ny: Float) {
+            clearRippleTask?.let { removeCallbacks(it) }
             tx = nx; ty = ny; hasTarget = true; rippleAlpha = 0; invalidate()
         }
 
@@ -665,46 +682,59 @@ class PlayArenaActivity : AppCompatActivity() {
 
         fun clearWithRipple(nx: Float, ny: Float, ok: Boolean) {
             hasTarget = false; rippleX = nx; rippleY = ny; rippleOk = ok; rippleAlpha = 255; invalidate()
-            postDelayed({ rippleAlpha = 0; invalidate() }, 280L)
+            clearRippleTask?.let { removeCallbacks(it) }
+            val r = Runnable { rippleAlpha = 0; invalidate() }
+            clearRippleTask = r
+            postDelayed(r, 280L)
         }
 
         fun showMiss(nx: Float, ny: Float) {
             rippleX = nx; rippleY = ny; rippleOk = false; rippleAlpha = 255; invalidate()
-            postDelayed({ rippleAlpha = 0; invalidate() }, 260L)
+            clearRippleTask?.let { removeCallbacks(it) }
+            val r = Runnable { rippleAlpha = 0; invalidate() }
+            clearRippleTask = r
+            postDelayed(r, 260L)
         }
 
         fun renderSnapshotJpeg(w: Int, h: Int): ByteArray {
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val cv = Canvas(bmp)
-            cv.drawColor(Color.parseColor("#111419"))
-            if (hasTarget) {
-                val px = tx / 1000f * w
-                val py = ty / 1000f * h
-                cv.drawCircle(px, py, minOf(w, h) * 0.11f, targetPaint)
+            return try {
+                val cv = Canvas(bmp)
+                cv.drawColor(Color.parseColor("#101318"))
+                if (hasTarget) {
+                    val px = tx / 1000f * w
+                    val py = ty / 1000f * h
+                    cv.drawCircle(px, py, minOf(w, h) * 0.11f, targetPaint)
+                }
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                out.toByteArray()
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
             }
-            val out = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)
-            bmp.recycle()
-            return out.toByteArray()
         }
 
         fun runReflexTarget(): Pair<Float, Float>? {
             val bmp = Bitmap.createBitmap(180, 120, Bitmap.Config.ARGB_8888)
-            val cv = Canvas(bmp)
-            cv.drawColor(Color.parseColor("#111419"))
-            if (hasTarget) {
-                cv.drawCircle(tx / 1000f * 180f, ty / 1000f * 120f, 14f, targetPaint)
+            return try {
+                val cv = Canvas(bmp)
+                cv.drawColor(Color.parseColor("#101318"))
+                if (hasTarget) {
+                    cv.drawCircle(tx / 1000f * 180f, ty / 1000f * 120f, 14f, targetPaint)
+                }
+                ReflexTracker.findBrightTarget(bmp)
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
             }
-            val hit = ReflexTracker.findBrightTarget(bmp)
-            bmp.recycle()
-            return hit
         }
 
         override fun onDraw(canvas: Canvas) {
-            rect.set(2f, 2f, width - 2f, height - 2f)
-            canvas.drawRoundRect(rect, 44f, 44f, bgPaint)
-            canvas.drawRoundRect(rect, 44f, 44f, borderPaint)
-            canvas.drawText(headerLabel, 34f, 48f, labelPaint)
+            val rad = 22f * d
+            val inset = 1f * d
+            rect.set(inset, inset, width - inset, height - inset)
+            canvas.drawRoundRect(rect, rad, rad, bgPaint)
+            canvas.drawRoundRect(rect, rad, rad, borderPaint)
+            canvas.drawText(headerLabel, 14f * d, 22f * d, labelPaint)
             if (hasTarget) {
                 val px = tx / 1000f * width
                 val py = ty / 1000f * height
@@ -714,7 +744,7 @@ class PlayArenaActivity : AppCompatActivity() {
             }
             if (rippleAlpha > 0 && rippleX >= 0f) {
                 ringPaint.color = if (rippleOk) Color.parseColor("#34C77B") else Color.parseColor("#FF6B6B")
-                canvas.drawCircle(rippleX / 1000f * width, rippleY / 1000f * height, 42f, ringPaint)
+                canvas.drawCircle(rippleX / 1000f * width, rippleY / 1000f * height, 18f * d, ringPaint)
                 ringPaint.color = Color.WHITE
             }
         }
