@@ -35,34 +35,36 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
 
     private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean, gameProfile: GameProfile? = null): String = if (gameMode) {
         buildString {
-            append("Play this Android game FAST on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).\n")
+            append("Play this Android game ULTRA FAST. Screen is mapped into NUMBERED BOXES (1..24) + 0..1000 grid.\n")
             if (gameProfile != null) {
                 append("GAME GUIDE: ").append(gameProfile.controlsHint).append('\n')
             }
             append(
                 """
-                ZERO thinking. NO explanation. Never output done. Return ONE JSON action OR a burst of up to 4 actions:
+                Prefer shortest BOX JSON for speed (exact x,y also allowed). ZERO thinking. Never output done:
+                {"action":"tap","box":14}
+                {"actions":[{"action":"tap","box":14},{"action":"tap","box":18}]}
+                {"action":"rapid_tap","box":14,"count":6,"ms":55}
+                {"action":"hold","box":17,"ms":500}
+                {"action":"swipe","from_box":18,"to_box":10,"ms":160}
                 {"action":"tap","x":820,"y":760}
-                {"actions":[{"action":"tap","x":750,"y":310},{"action":"tap","x":750,"y":310}]}
-                {"action":"rapid_tap","x":820,"y":760,"count":6,"ms":55}
-                {"action":"hold","x":200,"y":760,"ms":500}
-                {"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":160}
-                {"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":420}
                 {"action":"key","key":"w|a|s|d|up|down|left|right|space|e|f|q|shift|1|2|3","ms":320}
+                {"action":"shell","cmd":"device|screen|battery|games"}
                 """.trimIndent()
             )
         }
     } else {
         val lines = mutableListOf(
-            "Control Android on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).",
+            "Control Android ULTRA FAST using NUMBERED BOXES (1..N) shown on screen & UI list (or 0..1000 x,y).",
             "ZERO thinking. NO prose. Output ONE JSON action only:",
+            """{"action":"tap","box":3}""",
             """{"action":"tap","x":500,"y":500}""",
-            """{"action":"double_tap","x":500,"y":500}""",
-            """{"action":"rapid_tap","x":500,"y":500,"count":4,"ms":55}""",
-            """{"action":"hold","x":500,"y":500,"ms":650}""",
-            """{"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":180}""",
+            """{"action":"double_tap","box":3}""",
+            """{"action":"hold","box":3,"ms":650}""",
+            """{"action":"swipe","from_box":18,"to_box":6,"ms":180}""",
             """{"action":"type","text":"hello"}""",
-            """{"action":"key","key":"back|home|recents|enter|backspace|space|esc"}"""
+            """{"action":"key","key":"back|home|recents|enter|backspace|space|esc"}""",
+            """{"action":"shell","cmd":"device|screen|battery|memory|apps|games|ime"}"""
         )
         if (!hideOpen) {
             lines.add("""{"action":"open","app":"settings|chrome|youtube|whatsapp|camera|gmail|files|calculator|maps|roblox|minecraft|poppy"}""")
@@ -70,8 +72,8 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         lines.add("""{"action":"wait","ms":300}""")
         lines.add("""{"action":"done","note":"ok"}""")
         lines.add(
-            if (hideOpen) "Tap the exact UI coordinates."
-            else "Use open ONLY if the target app is not already the current APP. Otherwise tap exact UI coordinates."
+            if (hideOpen) "Tap the matching numbered box."
+            else "Use open ONLY if target app is not already APP. Prefer box IDs for speed."
         )
         lines.joinToString("\n")
     }
@@ -158,13 +160,20 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         uiHints: String,
         extraNote: String,
         activeApp: String,
-        gameProfile: GameProfile? = null
+        gameProfile: GameProfile? = null,
+        deviceContext: String = "",
+        boxTable: String = ""
     ): ActionBatch {
         val provider = Prefs.getProvider(ctx)
         if (provider == ProviderType.OLLAMA) {
             val url = Prefs.getVpsUrl(ctx)
             if (url.isEmpty()) throw RuntimeException("No VPS URL configured.")
-            val gameHint = if (gameMode && gameProfile != null) "GAME: ${gameProfile.controlsHint}\n$extraNote".trim() else extraNote
+            val combinedHint = buildString {
+                if (deviceContext.isNotBlank()) append("PHONE: ").append(deviceContext).append('\n')
+                if (gameMode && gameProfile != null) append("GAME: ").append(gameProfile.controlsHint).append('\n')
+                if (boxTable.isNotBlank()) append("BOXES: ").append(boxTable).append('\n')
+                if (extraNote.isNotBlank()) append(extraNote)
+            }.trim()
             val (act, raw, dt) = ollama.nextAction(
                 url,
                 Prefs.getModel(ctx),
@@ -174,7 +183,7 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
                 jpegBytes,
                 history,
                 uiHints,
-                gameHint,
+                combinedHint,
                 activeApp
             )
             val actions = runCatching { ollama.parseActions(raw) }.getOrElse { listOf(act) }
@@ -185,7 +194,9 @@ class AiClient(private val ollama: OllamaClient = OllamaClient()) {
         val sys = systemPrompt(gameMode, hideOpen, gameProfile)
         val user = buildString {
             append("GOAL: ").append(goal)
+            if (deviceContext.isNotBlank()) append("\nPHONE: ").append(deviceContext)
             if (activeApp.isNotBlank()) append("\nAPP: ").append(activeApp)
+            if (boxTable.isNotBlank()) append("\nBOXES: ").append(boxTable)
             if (uiHints.isNotBlank()) append("\nUI: ").append(uiHints)
             if (history.isNotEmpty()) append("\nRECENT: ").append(history.takeLast(4).joinToString("->"))
             if (extraNote.isNotBlank()) append("\nHINT: ").append(extraNote)

@@ -77,14 +77,27 @@ class MainActivityRobolectricTest {
         swCursor.isChecked = true
         assertTrue(Prefs.showAiCursor(activity))
 
+        val swBuddyTouch = activity.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swBuddyTouch)
+        assertTrue(!swBuddyTouch.isChecked)
+        swBuddyTouch.isChecked = true
+        assertTrue(Prefs.buddyInteractiveTouch(activity))
+        swBuddyTouch.isChecked = false
+        assertTrue(!Prefs.buddyInteractiveTouch(activity))
+
         val spGames = activity.findViewById<android.widget.Spinner>(R.id.spGameProfile)
         assertEquals(GameKnowledge.ALL.size + 1, spGames.adapter.count)
         assertEquals("Buddy", activity.findViewById<TextView>(R.id.btnToggleIsland).text.toString())
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnEnableIme).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.chipTerminal).visibility)
 
-        // Draw every single cute M3 Expressive BuddyMood + CursorView onto real Android Canvas!
+        // Verify DeviceTerminal built-in probe returns real phone fingerprint & blocks rm
+        val termProfile = DeviceTerminal.profileSummary(activity, 1080, 2400, activity.packageName)
+        assertTrue(termProfile.contains("1080x2400"))
+        assertTrue(DeviceTerminal.exec(activity, "rm -rf /").startsWith("Blocked"))
+
+        // Draw every single cute M3 Expressive BuddyMood + CursorView + Numbered Box Annotator!
         val buddy = SkyDroidBuddyView(activity)
-        val bmp = android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888)
+        val bmp = android.graphics.Bitmap.createBitmap(360, 640, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
         buddy.layout(0, 0, 120, 120)
         for (m in BuddyMood.entries) {
@@ -95,6 +108,10 @@ class MainActivityRobolectricTest {
         cursor.layout(0, 0, 96, 96)
         cursor.triggerClickRipple(gameMode = true)
         cursor.draw(canvas)
+        val annotated = AiFrameAnnotator().annotateForAi(bmp, gameMode = true)
+        assertEquals(360, annotated.width)
+        assertEquals(640, annotated.height)
+        annotated.recycle()
         bmp.recycle()
 
         // Switch back to Chat tab — verifies the "can't press Chat button" bug is 100% fixed!

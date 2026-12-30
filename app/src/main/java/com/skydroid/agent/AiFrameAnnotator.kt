@@ -8,9 +8,9 @@ import android.graphics.Path
 import android.graphics.RectF
 
 /**
- * Renders the virtual mouse cursor, last-action marker, subtle 0..1000 coordinate ruler,
- * and virtual keyboard/WASD state directly onto the offscreen frame sent ONLY to the AI.
- * Nothing here is ever drawn over the user's screen.
+ * Renders crisp Set-of-Marks numbered boxes (either 4x6 / 6x4 game grid OR interactive UI element
+ * boxes), the AI-only virtual mouse cursor, last swipe trail, and keyboard bar directly onto the
+ * offscreen frame sent ONLY to the AI. Nothing here is ever drawn over the user's screen.
  */
 class AiFrameAnnotator {
     private var lastX = 500f
@@ -19,17 +19,28 @@ class AiFrameAnnotator {
     private var lastKey = ""
     private var lastSwipe: FloatArray? = null
 
-    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(46, 255, 255, 255)
-        strokeWidth = 1f
+    private val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 78, 141, 245)
+        strokeWidth = 1.6f
         style = Paint.Style.STROKE
     }
-    private val rulerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(175, 255, 255, 255)
-        textSize = 11f
+    private val uiBoxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(195, 52, 199, 123)
+        strokeWidth = 2.0f
+        style = Paint.Style.STROKE
+    }
+    private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(200, 11, 12, 18)
+        style = Paint.Style.FILL
+    }
+    private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 14f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
     }
     private val shadowBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(175, 0, 0, 0)
+        color = Color.argb(185, 0, 0, 0)
         style = Paint.Style.FILL
     }
     private val cursorFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -42,17 +53,18 @@ class AiFrameAnnotator {
         strokeWidth = 2f
     }
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(200, 129, 201, 149)
+        color = Color.argb(210, 129, 201, 149)
         style = Paint.Style.STROKE
         strokeWidth = 3f
         strokeCap = Paint.Cap.ROUND
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 12f
+        textSize = 11f
         isFakeBoldText = true
     }
-    private val keyRect = RectF()
+    private val rect = RectF()
+    private val badgeRect = RectF()
     private val arrow = Path()
 
     fun recordTap(nx: Float, ny: Float) {
@@ -79,21 +91,44 @@ class AiFrameAnnotator {
         lastKey = ""
     }
 
-    /** Returns a mutable copy annotated with AI-only cursor, grid, and virtual keyboard bar. */
-    fun annotateForAi(src: Bitmap, gameMode: Boolean): Bitmap {
+    /** Returns a mutable copy annotated with numbered boxes, cursor, trail, and keyboard bar. */
+    fun annotateForAi(
+        src: Bitmap,
+        gameMode: Boolean,
+        boxes: List<ScreenBox> = emptyList()
+    ): Bitmap {
         val out = src.copy(Bitmap.Config.ARGB_8888, true)
         val c = Canvas(out)
         val w = out.width.toFloat()
         val h = out.height.toFloat()
+        val activeBoxes = boxes.ifEmpty { ScreenGridMapper.buildGrid(out.width, out.height) }
 
-        // Subtle 0..1000 reference grid for accurate small-model grounding
-        for (tick in listOf(250, 500, 750)) {
-            val gx = tick / 1000f * w
-            val gy = tick / 1000f * h
-            c.drawLine(gx, 0f, gx, h, gridPaint)
-            c.drawLine(0f, gy, w, gy, gridPaint)
-            c.drawText(tick.toString(), gx + 2f, 12f, rulerPaint)
-            c.drawText(tick.toString(), 3f, gy - 3f, rulerPaint)
+        // Crisp Set-of-Marks numbered boxes (high contrast for ultra-fast small-model grounding!)
+        val tSize = (minOf(w, h) * 0.044f).coerceIn(11f, 20f)
+        badgeText.textSize = tSize
+        val padX = tSize * 0.42f
+        val padY = tSize * 0.28f
+
+        for (b in activeBoxes) {
+            val l = (b.left / 1000f * w).coerceIn(0f, w - 1f)
+            val t = (b.top / 1000f * h).coerceIn(0f, h - 1f)
+            val r = (b.right / 1000f * w).coerceIn(l + 1f, w)
+            val bt = (b.bottom / 1000f * h).coerceIn(t + 1f, h)
+            rect.set(l, t, r, bt)
+            c.drawRect(rect, if (b.isUiElement) uiBoxStroke else boxStroke)
+
+            val num = b.id.toString()
+            val tw = badgeText.measureText(num)
+            val bx = if (b.isUiElement) (l + tw / 2f + padX).coerceIn(tw / 2f + 2f, w - tw / 2f - 2f) else rect.centerX()
+            val by = if (b.isUiElement) (t + tSize * 0.55f + 2f).coerceIn(tSize, h - tSize) else rect.centerY()
+            badgeRect.set(
+                bx - tw / 2f - padX,
+                by - tSize * 0.65f - padY,
+                bx + tw / 2f + padX,
+                by + tSize * 0.25f + padY
+            )
+            c.drawRoundRect(badgeRect, 6f, 6f, badgeBg)
+            c.drawText(num, bx, by + tSize * 0.14f, badgeText)
         }
 
         // Last swipe vector
@@ -105,12 +140,12 @@ class AiFrameAnnotator {
         if (hasCursor) {
             val px = (lastX / 1000f * w).coerceIn(0f, w - 1f)
             val py = (lastY / 1000f * h).coerceIn(0f, h - 1f)
-            c.drawCircle(px, py, 10f, trailPaint)
+            c.drawCircle(px, py, 9f, trailPaint)
             arrow.reset()
             arrow.moveTo(px, py)
-            arrow.lineTo(px + 14f, py + 8f)
-            arrow.lineTo(px + 8f, py + 10f)
-            arrow.lineTo(px + 5f, py + 17f)
+            arrow.lineTo(px + 13f, py + 7f)
+            arrow.lineTo(px + 7f, py + 9f)
+            arrow.lineTo(px + 4f, py + 16f)
             arrow.close()
             c.drawPath(arrow, cursorFill)
             c.drawPath(arrow, cursorStroke)
@@ -118,16 +153,16 @@ class AiFrameAnnotator {
 
         // AI-only compact virtual keyboard indicator along bottom edge
         if (gameMode || lastKey.isNotEmpty()) {
-            val barH = 22f
-            val y0 = h - barH - 4f
-            keyRect.set(4f, y0, w - 4f, h - 4f)
-            c.drawRoundRect(keyRect, 6f, 6f, shadowBg)
+            val barH = 20f
+            val y0 = h - barH - 2f
+            rect.set(3f, y0, w - 3f, h - 2f)
+            c.drawRoundRect(rect, 5f, 5f, shadowBg)
             val label = if (gameMode) {
-                "KEYS[W A S D SPACE FIRE]  CURSOR(${lastX.toInt()},${lastY.toInt()})${if (lastKey.isNotEmpty()) "  LAST:$lastKey" else ""}"
+                "BOX 1-${activeBoxes.size} | KEYS[WASD SPACE E F] | (${lastX.toInt()},${lastY.toInt()})${if (lastKey.isNotEmpty()) " $lastKey" else ""}"
             } else {
-                "CURSOR(${lastX.toInt()},${lastY.toInt()})  LAST_KEY:$lastKey"
+                "BOX 1-${activeBoxes.size} | (${lastX.toInt()},${lastY.toInt()}) $lastKey"
             }
-            c.drawText(label, 10f, y0 + 15f, textPaint)
+            c.drawText(label, 8f, y0 + 14f, textPaint)
         }
 
         return out

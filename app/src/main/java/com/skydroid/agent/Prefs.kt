@@ -18,6 +18,7 @@ object Prefs {
     private const val KEY_GAME_MODE = "game_mode"
     private const val KEY_SHOW_VH_HUD = "show_virtual_hud"
     private const val KEY_SHOW_CURSOR = "show_ai_cursor"
+    private const val KEY_BUDDY_TOUCH = "buddy_interactive_touch"
     private const val KEY_GAME_PROFILE = "game_profile_id"
 
     const val DEFAULT_MODEL = "qwen3-vl:2b-instruct-q4_K_M"
@@ -120,6 +121,13 @@ object Prefs {
 
     fun setShowAiCursor(ctx: Context, show: Boolean) {
         sp(ctx).edit().putBoolean(KEY_SHOW_CURSOR, show).apply()
+    }
+
+    /** When ON, the circular M3 Buddy physically glides over and boops each tap target! */
+    fun buddyInteractiveTouch(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_BUDDY_TOUCH, false)
+
+    fun setBuddyInteractiveTouch(ctx: Context, enabled: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_BUDDY_TOUCH, enabled).apply()
     }
 
     fun getGameProfile(ctx: Context): String =

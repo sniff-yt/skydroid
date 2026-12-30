@@ -184,6 +184,52 @@ class SkyDroidUnitTest {
     }
 
     @Test
+    fun screenGridMapper_andBoxParsing_workInPortraitAndLandscape() {
+        val portrait = ScreenGridMapper.buildGrid(1080, 2400)
+        assertEquals(24, portrait.size)
+        assertEquals(4 to 6, ScreenGridMapper.gridDims(1080, 2400))
+        assertEquals(125f, portrait.first().centerX, 0.1f)
+        assertEquals(83.3f, portrait.first().centerY, 0.5f)
+
+        val landscape = ScreenGridMapper.buildGrid(2400, 1080)
+        assertEquals(24, landscape.size)
+        assertEquals(6 to 4, ScreenGridMapper.gridDims(2400, 1080))
+        assertEquals(ScreenGridMapper.resolveCenter(landscape, 24)!!.first, 916.7f, 0.5f)
+
+        val tapBox = client.parseActions("""{"action":"tap","box":14}""")
+        assertEquals("tap", tapBox[0].action)
+        assertEquals(14, tapBox[0].box)
+
+        val shortBox = client.parseActions("""{"action":"box","id":7}""")
+        assertEquals("tap", shortBox[0].action)
+        assertEquals(7, shortBox[0].box)
+
+        val swipeBox = client.parseActions("""{"action":"swipe","from_box":18,"to_box":6}""")
+        assertEquals(18, swipeBox[0].fromBox)
+        assertEquals(6, swipeBox[0].toBox)
+
+        val shellAct = client.parseActions("""{"action":"shell","cmd":"battery"}""")
+        assertEquals("shell", shellAct[0].action)
+        assertEquals("battery", shellAct[0].text)
+    }
+
+    @Test
+    fun deviceTerminal_blocksUnsafeCommandsAndAllowsReadOnly() {
+        assertTrue(DeviceTerminal.isCommandSafe("getprop ro.product.model"))
+        assertTrue(DeviceTerminal.isCommandSafe("wm size"))
+        assertTrue(DeviceTerminal.isCommandSafe("dumpsys battery"))
+        assertTrue(DeviceTerminal.isCommandSafe("pm list packages"))
+        assertTrue(DeviceTerminal.isCommandSafe("uname -a"))
+
+        assertFalse(DeviceTerminal.isCommandSafe("rm -rf /"))
+        assertFalse(DeviceTerminal.isCommandSafe("su -c id"))
+        assertFalse(DeviceTerminal.isCommandSafe("reboot"))
+        assertFalse(DeviceTerminal.isCommandSafe("pm uninstall com.roblox.client"))
+        assertFalse(DeviceTerminal.isCommandSafe("getprop ro.model; rm -rf /"))
+        assertFalse(DeviceTerminal.isCommandSafe("curl https://evil.com"))
+    }
+
+    @Test
     fun mockRetry_recoversFromTransient500() {
         val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
         val calls = AtomicInteger(0)

@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chipDemoSettings: MaterialButton
     private lateinit var chipRunMode: TextView
     private lateinit var chipQuickTest: TextView
+    private lateinit var chipTerminal: TextView
     private lateinit var chipClear: TextView
     private lateinit var etChatInput: EditText
     private lateinit var btnChatSend: MaterialButton
@@ -101,6 +102,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvImeStatus: TextView
     private lateinit var btnEnableIme: MaterialButton
     private lateinit var swShowCursor: MaterialSwitch
+    private lateinit var swBuddyTouch: MaterialSwitch
     private lateinit var tvGameHint: TextView
     private lateinit var spGameProfile: Spinner
     private lateinit var btnModeApp: TextView
@@ -119,6 +121,7 @@ class MainActivity : AppCompatActivity() {
     private var spinnerReadyKilo = false
     private var spinnerReadyPhone = false
     private var spinnerReadyGame = false
+    private var spinnerReadySpeed = false
     private var isDownloadingPhone = false
 
     private val chatListener: (List<ChatMessage>) -> Unit = { list ->
@@ -189,6 +192,7 @@ class MainActivity : AppCompatActivity() {
         chipDemoSettings = findViewById(R.id.chipDemoSettings)
         chipRunMode = findViewById(R.id.chipRunMode)
         chipQuickTest = findViewById(R.id.chipQuickTest)
+        chipTerminal = findViewById(R.id.chipTerminal)
         chipClear = findViewById(R.id.chipClear)
         etChatInput = findViewById(R.id.etChatInput)
         btnChatSend = findViewById(R.id.btnChatSend)
@@ -227,6 +231,7 @@ class MainActivity : AppCompatActivity() {
         tvImeStatus = findViewById(R.id.tvImeStatus)
         btnEnableIme = findViewById(R.id.btnEnableIme)
         swShowCursor = findViewById(R.id.swShowCursor)
+        swBuddyTouch = findViewById(R.id.swBuddyTouch)
         tvGameHint = findViewById(R.id.tvGameHint)
         spGameProfile = findViewById(R.id.spGameProfile)
         btnModeApp = findViewById(R.id.btnModeApp)
@@ -241,7 +246,7 @@ class MainActivity : AppCompatActivity() {
     private fun attachResponsiveTouch() {
         listOf(
             btnToggleIsland, btnTabChat, btnTabModels, btnTabSetup,
-            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipClear, btnChatSend,
+            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipTerminal, chipClear, btnChatSend,
             btnUseKeyless, btnTestKeyless, btnUseKilo, btnTestKilo,
             btnPhoneAction, btnPhoneDelete, btnAutoConfig, btnPullModel,
             btnEnableAccess, btnEnableIme, btnModeApp, btnModeGame
@@ -285,6 +290,7 @@ class MainActivity : AppCompatActivity() {
             etChatInput.hint = if (sendAsAgent) "Command to run on screen…" else "Message AI…"
         }
 
+        chipTerminal.setOnClickListener { openTerminalDialog() }
         chipClear.setOnClickListener { ChatStore.clear() }
         btnChatSend.setOnClickListener { submitChatBar() }
         etChatInput.setOnEditorActionListener { _, actionId, _ ->
@@ -491,6 +497,21 @@ class MainActivity : AppCompatActivity() {
             SkyDroidAccessibilityService.instance?.syncCursorFromPrefs()
         }
 
+        // Interactive Buddy Touch: Buddy glides right to each tap target!
+        swBuddyTouch.isChecked = Prefs.buddyInteractiveTouch(this)
+        swBuddyTouch.setOnCheckedChangeListener { _, checked ->
+            Prefs.setBuddyInteractiveTouch(this, checked)
+        }
+
+        // Persist speed spinner immediately when changed
+        spSpeed.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!spinnerReadySpeed) { spinnerReadySpeed = true; return }
+                saveFields()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
         // 27-game built-in knowledge base selector
         val gameLabels = listOf("Auto-Detect (by app or goal)") +
             GameKnowledge.ALL.map { "${it.name} · ${it.genre}" }
@@ -508,6 +529,79 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
         updateGameHintText()
+    }
+
+    private fun openTerminalDialog() {
+        val dm = resources.displayMetrics
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(12))
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface_container_low))
+        }
+        val outTv = TextView(this).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 11.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface))
+                cornerRadius = dp(14).toFloat()
+            }
+            text = "$ device\n" + DeviceTerminal.profileSummary(this@MainActivity, dm.widthPixels, dm.heightPixels, packageName) +
+                "\n\nType 'help' for read-only commands."
+        }
+        val cmdEt = EditText(this).apply {
+            hint = "battery | screen | games | getprop ro.product.model"
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface_variant))
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface))
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 12.5f
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input_round)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val runCmd = {
+            val c = cmdEt.text?.toString()?.trim().orEmpty()
+            if (c.isNotEmpty()) {
+                cmdEt.setText("")
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        DeviceTerminal.exec(this@MainActivity, c, dm.widthPixels, dm.heightPixels)
+                    }
+                    val prev = outTv.text.toString().takeLast(900)
+                    outTv.text = "$prev\n\n$ $c\n$res"
+                }
+            }
+        }
+        cmdEt.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                runCmd(); true
+            } else false
+        }
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(outTv)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
+        }
+        box.addView(scroll)
+        box.addView(cmdEt)
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Device Terminal (Read-Only)")
+            .setView(box)
+            .setPositiveButton("Run", null)
+            .setNeutralButton("Send to Chat") { _, _ ->
+                ChatStore.add(ChatRole.SYSTEM, outTv.text.toString().takeLast(600), tag = "Terminal")
+            }
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.show()
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            runCmd()
+        }
     }
 
     private fun isSkyDroidImeEnabled(): Boolean {
@@ -684,7 +778,10 @@ class MainActivity : AppCompatActivity() {
                 btnEnableIme.text = "Enable"
             }
         }
-        swShowCursor.isChecked = Prefs.showAiCursor(this)
+        val wantCursor = Prefs.showAiCursor(this)
+        if (swShowCursor.isChecked != wantCursor) swShowCursor.isChecked = wantCursor
+        val wantBuddyTouch = Prefs.buddyInteractiveTouch(this)
+        if (swBuddyTouch.isChecked != wantBuddyTouch) swBuddyTouch.isChecked = wantBuddyTouch
         updateGameHintText()
 
         statusDotHeader.background = pillDrawable(if (accessOn) ok else primary)

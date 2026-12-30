@@ -21,7 +21,10 @@ data class AgentAction(
     val app: String = "",
     val ms: Long = 350L,
     val count: Int = 1,
-    val note: String = ""
+    val note: String = "",
+    val box: Int = -1,
+    val fromBox: Int = -1,
+    val toBox: Int = -1
 )
 
 data class AutoConfigResult(
@@ -350,19 +353,26 @@ NO thinking. Never output done. Output ONE JSON action:
     }
 
     private fun objectToAction(o: JSONObject): AgentAction {
-        val actName = o.optString("action", o.optString("cmd", "wait")).lowercase().trim()
+        val rawName = o.optString("action", o.optString("cmd", "wait")).lowercase().trim()
+        val boxNum = o.numOrDefault("box", o.numOrDefault("id", -1f)).toInt()
+        val fromB = o.numOrDefault("from_box", o.numOrDefault("fromBox", -1f)).toInt()
+        val toB = o.numOrDefault("to_box", o.numOrDefault("toBox", -1f)).toInt()
+        val actName = if (rawName == "box" && boxNum > 0) "tap" else rawName
         return AgentAction(
             action = actName,
             x = o.numOrDefault("x", 500f).coerceIn(0f, 1000f),
             y = o.numOrDefault("y", 500f).coerceIn(0f, 1000f),
             x2 = o.numOrDefault("x2", 500f).coerceIn(0f, 1000f),
             y2 = o.numOrDefault("y2", 250f).coerceIn(0f, 1000f),
-            text = o.optString("text", o.optString("value", "")),
+            text = o.optString("text", o.optString("value", o.optString("cmd", ""))),
             key = o.optString("key", ""),
             app = o.optString("app", o.optString("name", "")),
             ms = o.numOrDefault("ms", 350f).toLong().coerceIn(40L, 5000L),
             count = o.numOrDefault("count", 1f).toInt().coerceIn(1, 12),
-            note = o.optString("note", "")
+            note = o.optString("note", ""),
+            box = boxNum,
+            fromBox = fromB,
+            toBox = toB
         )
     }
 
