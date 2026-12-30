@@ -11,8 +11,8 @@ android {
         applicationId = "com.skydroid.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 10
-        versionName = "3.0.0"
+        versionCode = 11
+        versionName = "3.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -36,6 +36,14 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2/"
+            )
+            it.systemProperty("robolectric.dependency.repo.id", "central-gcs")
+        }
     }
 
     packaging {
@@ -55,4 +63,6 @@ dependencies {
     implementation("com.google.mediapipe:tasks-genai:0.10.35")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("androidx.test:core:1.6.1")
 }

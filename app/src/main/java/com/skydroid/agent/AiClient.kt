@@ -11,34 +11,39 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+data class ActionBatch(
+    val actions: List<AgentAction>,
+    val raw: String,
+    val latencyMs: Long,
+    val modelUsed: String
+)
+
 /**
- * Unified AI client supporting all 4 SkyDroid providers:
- * 1) Kilo API (keyless free models OR optional API key for 480+ models)
- * 2) Keyless Cloud (10 verified non-local, non-VPS models: LLM7, Kilo, Pollinations)
- * 3) Phone Local AI (on-device MediaPipe tasks-genai — zero internet, zero VPS)
- * 4) Self-hosted Ollama VPS
+ * Unified AI client with AUTOMATIC INSTANT FAILOVER across live free models:
+ * If any free cloud model hits HTTP 429/500/502/503/504, timeout, or non-JSON,
+ * it immediately rotates to the next working model (and optional VPS fallback).
  */
 class AiClient(private val ollama: OllamaClient = OllamaClient()) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
     private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean): String = if (gameMode) {
         """
-Play this Android game using your AI-only virtual mouse & keyboard on the 0..1000 grid.
-NO thinking. Never output done. Output ONE JSON action:
+Play this Android game FAST on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right).
+NO thinking. Never output done. Return ONE JSON action OR a burst of up to 4 actions to beat a human:
 {"action":"tap","x":820,"y":760}
-{"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
-{"action":"hold","x":200,"y":760,"ms":600}
-{"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":160}
-{"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":450}
-{"action":"key","key":"w|a|s|d|up|down|left|right|space|fire","ms":400}
-{"action":"wait","ms":150}
+{"actions":[{"action":"tap","x":750,"y":310},{"action":"tap","x":750,"y":310}]}
+{"action":"rapid_tap","x":820,"y":760,"count":6,"ms":45}
+{"action":"hold","x":200,"y":760,"ms":500}
+{"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":140}
+{"action":"dual","x":200,"y":760,"x2":820,"y2":760,"ms":380}
+{"action":"key","key":"w|a|s|d|up|down|left|right|space|fire","ms":300}
 """.trimIndent()
     } else {
         val lines = mutableListOf(
@@ -46,16 +51,16 @@ NO thinking. Never output done. Output ONE JSON action:
             "NO thinking. Output ONE JSON action only:",
             """{"action":"tap","x":500,"y":500}""",
             """{"action":"double_tap","x":500,"y":500}""",
-            """{"action":"rapid_tap","x":500,"y":500,"count":4,"ms":60}""",
-            """{"action":"hold","x":500,"y":500,"ms":700}""",
-            """{"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":200}""",
+            """{"action":"rapid_tap","x":500,"y":500,"count":4,"ms":50}""",
+            """{"action":"hold","x":500,"y":500,"ms":600}""",
+            """{"action":"swipe","x":500,"y":800,"x2":500,"y2":250,"ms":160}""",
             """{"action":"type","text":"hello"}""",
             """{"action":"key","key":"back|home|recents|enter|backspace|space"}"""
         )
         if (!hideOpen) {
             lines.add("""{"action":"open","app":"settings|chrome|youtube|whatsapp|camera|gmail|files|calculator|maps"}""")
         }
-        lines.add("""{"action":"wait","ms":400}""")
+        lines.add("""{"action":"wait","ms":300}""")
         lines.add("""{"action":"done","note":"ok"}""")
         lines.add(
             if (hideOpen) "Tap the exact UI coordinates."
@@ -74,19 +79,49 @@ NO thinking. Never output done. Output ONE JSON action:
     fun supportsVision(ctx: Context): Boolean = when (Prefs.getProvider(ctx)) {
         ProviderType.KILO -> ProviderCatalog.findKilo(Prefs.getKiloModel(ctx)).supportsVision
         ProviderType.KEYLESS -> ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx)).supportsVision
-        ProviderType.PHONE_LOCAL -> false // MediaPipe tasks-genai text-only Fast-UI mode
+        ProviderType.PHONE_LOCAL -> false
         ProviderType.OLLAMA -> KeylessModels.supportsVision(Prefs.getModel(ctx))
+    }
+
+    /** Runs [fn] across [candidates], rotating immediately on HTTP 429/5xx, timeout, or bad reply. */
+    fun <T> executeWithFailover(
+        candidates: List<CloudPreset>,
+        maxAttempts: Int = 5,
+        fn: (CloudPreset) -> T
+    ): Pair<T, CloudPreset> {
+        var lastErr: Exception? = null
+        val limit = minOf(candidates.size, maxAttempts.coerceAtLeast(1))
+        for (i in 0 until limit) {
+            val c = candidates[i]
+            try {
+                return fn(c) to c
+            } catch (e: Exception) {
+                lastErr = e
+            }
+        }
+        throw lastErr ?: RuntimeException("All providers failed")
     }
 
     fun chat(ctx: Context, message: String): Pair<String, Long> = when (Prefs.getProvider(ctx)) {
         ProviderType.KILO -> {
-            val preset = ProviderCatalog.findKilo(Prefs.getKiloModel(ctx))
+            val primary = ProviderCatalog.findKilo(Prefs.getKiloModel(ctx))
             val key = Prefs.getKiloKey(ctx).ifBlank { null }
-            openAiChat(preset.endpoint, key, preset.id, "You are SkyDroid, a fast concise Android AI assistant.", message, null, 256)
+            val chain = if (key != null) listOf(primary) else ProviderCatalog.failoverChain(primary, requireVision = false)
+            val (res, used) = executeWithFailover(chain) { p ->
+                val k = if (p.endpoint == ProviderCatalog.KILO_BASE) key else p.apiKeyPlaceholder
+                openAiChat(p.endpoint, k, p.id, "You are SkyDroid, a fast concise Android AI assistant.", message, null, 256)
+            }
+            val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
+            tag to res.second
         }
         ProviderType.KEYLESS -> {
-            val preset = ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx))
-            openAiChat(preset.endpoint, preset.apiKeyPlaceholder, preset.id, "You are SkyDroid, a fast concise Android AI assistant.", message, null, 256)
+            val primary = ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx))
+            val chain = ProviderCatalog.failoverChain(primary, requireVision = false)
+            val (res, used) = executeWithFailover(chain) { p ->
+                openAiChat(p.endpoint, p.apiKeyPlaceholder, p.id, "You are SkyDroid, a fast concise Android AI assistant.", message, null, 256)
+            }
+            val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
+            tag to res.second
         }
         ProviderType.PHONE_LOCAL -> {
             val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
@@ -94,12 +129,12 @@ NO thinking. Never output done. Output ONE JSON action:
         }
         ProviderType.OLLAMA -> {
             val url = Prefs.getVpsUrl(ctx)
-            if (url.isEmpty()) throw RuntimeException("Set your VPS URL in Models → Ollama VPS or switch to Kilo / Keyless Cloud.")
+            if (url.isEmpty()) throw RuntimeException("Set your VPS URL in Models → Ollama VPS or switch to Keyless Cloud.")
             ollama.chat(url, Prefs.getModel(ctx), Prefs.getThreads(ctx), message)
         }
     }
 
-    fun nextAction(
+    fun nextActions(
         ctx: Context,
         gameMode: Boolean,
         goal: String,
@@ -108,12 +143,12 @@ NO thinking. Never output done. Output ONE JSON action:
         uiHints: String,
         extraNote: String,
         activeApp: String
-    ): Triple<AgentAction, String, Long> {
+    ): ActionBatch {
         val provider = Prefs.getProvider(ctx)
         if (provider == ProviderType.OLLAMA) {
             val url = Prefs.getVpsUrl(ctx)
             if (url.isEmpty()) throw RuntimeException("No VPS URL configured.")
-            return ollama.nextAction(
+            val (act, raw, dt) = ollama.nextAction(
                 url,
                 Prefs.getModel(ctx),
                 Prefs.getThreads(ctx),
@@ -125,6 +160,8 @@ NO thinking. Never output done. Output ONE JSON action:
                 extraNote,
                 activeApp
             )
+            val actions = runCatching { ollama.parseActions(raw) }.getOrElse { listOf(act) }
+            return ActionBatch(actions, raw, dt, Prefs.getModel(ctx))
         }
 
         val hideOpen = !gameMode && extraNote.contains("ALREADY", ignoreCase = true)
@@ -137,28 +174,38 @@ NO thinking. Never output done. Output ONE JSON action:
             if (extraNote.isNotBlank()) append("\nHINT: ").append(extraNote)
         }
 
-        val (raw, dt) = when (provider) {
-            ProviderType.KILO -> {
-                val preset = ProviderCatalog.findKilo(Prefs.getKiloModel(ctx))
-                val key = Prefs.getKiloKey(ctx).ifBlank { null }
-                val img = if (preset.supportsVision) jpegBytes else null
-                openAiChat(preset.endpoint, key, preset.id, sys, user, img, 300, temp = 0.0)
-            }
-            ProviderType.KEYLESS -> {
-                val preset = ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx))
-                val img = if (preset.supportsVision) jpegBytes else null
-                openAiChat(preset.endpoint, preset.apiKeyPlaceholder, preset.id, sys, user, img, 300, temp = 0.0)
-            }
-            ProviderType.PHONE_LOCAL -> {
-                val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
-                LocalPhoneEngine.generate(ctx, preset, "$sys\n\n$user\nJSON:")
-            }
-            ProviderType.OLLAMA -> error("unreachable")
+        if (provider == ProviderType.PHONE_LOCAL) {
+            val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
+            val (raw, dt) = LocalPhoneEngine.generate(ctx, preset, "$sys\n\n$user\nJSON:")
+            return ActionBatch(ollama.parseActions(raw), raw.take(140), dt, preset.label)
         }
-        return Triple(ollama.parseAction(raw), raw.take(140), dt)
+
+        val requireVision = jpegBytes != null && jpegBytes.isNotEmpty()
+        val kiloKey = if (provider == ProviderType.KILO) Prefs.getKiloKey(ctx).ifBlank { null } else null
+        val primary = if (provider == ProviderType.KILO) {
+            ProviderCatalog.findKilo(Prefs.getKiloModel(ctx))
+        } else {
+            ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx))
+        }
+        val chain = if (kiloKey != null) {
+            listOf(primary)
+        } else {
+            ProviderCatalog.failoverChain(primary, requireVision)
+        }
+
+        val (batch, _) = executeWithFailover(chain, maxAttempts = 5) { p ->
+            val key = if (p.endpoint == ProviderCatalog.KILO_BASE) kiloKey else p.apiKeyPlaceholder
+            val img = if (p.supportsVision) jpegBytes else null
+            val (raw, dt) = openAiChat(
+                p.endpoint, key, p.id, sys, user, img,
+                maxTokens = 450, temp = 0.0, disableThinking = true
+            )
+            val parsed = ollama.parseActions(raw)
+            ActionBatch(parsed, raw.take(140), dt, p.label)
+        }
+        return batch
     }
 
-    /** Calls any OpenAI-compatible /chat/completions endpoint with 1 retry on transient 5xx. */
     private fun openAiChat(
         endpoint: String,
         bearerKey: String?,
@@ -167,7 +214,8 @@ NO thinking. Never output done. Output ONE JSON action:
         user: String,
         jpegBytes: ByteArray?,
         maxTokens: Int,
-        temp: Double = 0.2
+        temp: Double = 0.2,
+        disableThinking: Boolean = false
     ): Pair<String, Long> {
         val userContent: Any = if (jpegBytes != null && jpegBytes.isNotEmpty()) {
             val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
@@ -182,48 +230,65 @@ NO thinking. Never output done. Output ONE JSON action:
             }
         } else user
 
+        val supportsReasoningFlag = disableThinking &&
+            (endpoint.contains("kilo.ai") || endpoint.contains("openrouter.ai"))
+
+        val t0 = System.currentTimeMillis()
+        var respPair = executeOpenAiCall(endpoint, bearerKey, model, system, userContent, maxTokens, temp, supportsReasoningFlag)
+        if (supportsReasoningFlag && (respPair.first == 400 || respPair.first == 422)) {
+            if (respPair.second.contains("reasoning", ignoreCase = true)) {
+                respPair = executeOpenAiCall(endpoint, bearerKey, model, system, userContent, maxTokens, temp, includeNoReasoning = false)
+            }
+        }
+
+        val (code, raw) = respPair
+        if (code !in 200..299) {
+            throw RuntimeException("HTTP $code ($model): ${raw.take(120)}")
+        }
+        val obj = JSONObject(raw)
+        val msg = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+        val content = msg?.optString("content").orEmpty()
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?: msg?.optString("reasoning").orEmpty()
+        if (content.isBlank() || content == "null") {
+            throw RuntimeException("Empty reply ($model)")
+        }
+        return content.trim() to (System.currentTimeMillis() - t0)
+    }
+
+    private fun executeOpenAiCall(
+        endpoint: String,
+        bearerKey: String?,
+        model: String,
+        system: String,
+        userContent: Any,
+        maxTokens: Int,
+        temp: Double,
+        includeNoReasoning: Boolean
+    ): Pair<Int, String> {
         val payload = JSONObject().apply {
             put("model", model)
             put("max_tokens", maxTokens)
             put("temperature", temp)
+            if (includeNoReasoning) {
+                put("reasoning", JSONObject().put("enabled", false))
+            }
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", system))
                 put(JSONObject().put("role", "user").put("content", userContent))
             })
         }
 
-        val t0 = System.currentTimeMillis()
-        var lastErr = "Request failed"
-        for (attempt in 0..1) {
-            val rb = Request.Builder()
-                .url(endpoint)
-                .header("Content-Type", "application/json")
-                .header("User-Agent", "SkyDroid/3.0")
-                .post(payload.toString().toRequestBody(jsonMedia))
-            if (!bearerKey.isNullOrBlank()) {
-                rb.header("Authorization", "Bearer $bearerKey")
-            }
-            http.newCall(rb.build()).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    val obj = JSONObject(raw)
-                    val msg = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-                    val content = msg?.optString("content").orEmpty()
-                        .takeIf { it.isNotBlank() && it != "null" }
-                        ?: msg?.optString("reasoning").orEmpty()
-                    if (content.isBlank() || content == "null") {
-                        throw RuntimeException("Empty reply from $model")
-                    }
-                    return content.trim() to (System.currentTimeMillis() - t0)
-                }
-                lastErr = "HTTP ${resp.code}: ${raw.take(160)}"
-                if (attempt == 0 && resp.code in listOf(500, 502, 503, 504)) {
-                    Thread.sleep(600L)
-                    return@use
-                }
-                throw RuntimeException(lastErr)
-            }
+        val rb = Request.Builder()
+            .url(endpoint)
+            .header("Content-Type", "application/json")
+            .header("User-Agent", "SkyDroid/3.1")
+            .post(payload.toString().toRequestBody(jsonMedia))
+        if (!bearerKey.isNullOrBlank()) {
+            rb.header("Authorization", "Bearer $bearerKey")
         }
-        throw RuntimeException(lastErr)
+        http.newCall(rb.build()).execute().use { resp ->
+            return resp.code to resp.body?.string().orEmpty()
+        }
     }
 }

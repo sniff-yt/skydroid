@@ -1,0 +1,102 @@
+package com.skydroid.agent
+
+import android.view.View
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * REAL Android runtime test workaround (Robolectric on SDK 34) since /dev/kvm is absent in CI.
+ * Actually boots MainActivity, inflates activity_main.xml, clicks every tab/button/toggle,
+ * verifies ChatStore Island->Chat live sync, and validates provider switching end-to-end!
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class MainActivityRobolectricTest {
+
+    @Before
+    fun resetChat() {
+        ChatStore.clear()
+    }
+
+    @Test
+    fun mainActivity_bootsAllTabsSwitchAndButtonsRespond() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+
+        val panelChat = activity.findViewById<View>(R.id.panelChat)
+        val panelModels = activity.findViewById<View>(R.id.panelModels)
+        val panelSetup = activity.findViewById<View>(R.id.panelSetup)
+
+        val btnTabChat = activity.findViewById<TextView>(R.id.btnTabChat)
+        val btnTabModels = activity.findViewById<TextView>(R.id.btnTabModels)
+        val btnTabSetup = activity.findViewById<TextView>(R.id.btnTabSetup)
+
+        // Default lands on Chat tab
+        assertEquals(View.VISIBLE, panelChat.visibility)
+        assertEquals(View.GONE, panelModels.visibility)
+        assertEquals(View.GONE, panelSetup.visibility)
+
+        // Switch to Models tab (Provider page)
+        assertTrue(btnTabModels.performClick())
+        assertEquals(View.GONE, panelChat.visibility)
+        assertEquals(View.VISIBLE, panelModels.visibility)
+        assertEquals(View.GONE, panelSetup.visibility)
+
+        // Click "Use Kilo API" and verify Prefs + Active badge update!
+        assertTrue(activity.findViewById<View>(R.id.btnUseKilo).performClick())
+        assertEquals(ProviderType.KILO, Prefs.getProvider(activity))
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.badgeKilo).visibility)
+
+        // Click "Use Keyless Cloud" and verify default live vision model activates!
+        assertTrue(activity.findViewById<View>(R.id.btnUseKeyless).performClick())
+        assertEquals(ProviderType.KEYLESS, Prefs.getProvider(activity))
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.badgeKeyless).visibility)
+        assertEquals("particle-ai/particle-1:free", Prefs.getKeylessModel(activity))
+
+        // Switch to Setup tab and toggle App <-> Game mode!
+        assertTrue(btnTabSetup.performClick())
+        assertEquals(View.VISIBLE, panelSetup.visibility)
+        assertTrue(activity.findViewById<View>(R.id.btnModeGame).performClick())
+        assertTrue(Prefs.isGameMode(activity))
+        assertTrue(activity.findViewById<View>(R.id.btnModeApp).performClick())
+        assertTrue(!Prefs.isGameMode(activity))
+
+        // Switch back to Chat tab — verifies the "can't press Chat button" bug is 100% fixed!
+        assertTrue(btnTabChat.performClick())
+        assertEquals(View.VISIBLE, panelChat.visibility)
+        assertEquals(View.GONE, panelModels.visibility)
+        assertEquals(View.GONE, panelSetup.visibility)
+
+        // Simulate Quick Bar / Notification Reply prompt -> verify it appears live in rvChat!
+        val rvChat = activity.findViewById<RecyclerView>(R.id.rvChat)
+        val chatEmptyBox = activity.findViewById<View>(R.id.chatEmptyBox)
+        ChatStore.add(ChatRole.USER_ISLAND, "Play the game", tag = "Quick Bar")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        // 2 provider-switch system logs + 1 Quick Bar prompt = 3 messages
+        assertEquals(3, rvChat.adapter?.itemCount)
+        assertEquals("Play the game", ChatStore.snapshot().last().text)
+        assertEquals(View.GONE, chatEmptyBox.visibility)
+
+        // Click Clear -> empties chat and shows empty state again!
+        assertTrue(activity.findViewById<View>(R.id.chipClear).performClick())
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(0, rvChat.adapter?.itemCount)
+        assertEquals(View.VISIBLE, chatEmptyBox.visibility)
+
+        // Toggle Mode: Chat -> Mode: Agent
+        val chipRunMode = activity.findViewById<TextView>(R.id.chipRunMode)
+        assertEquals("Mode: Chat", chipRunMode.text.toString())
+        assertTrue(chipRunMode.performClick())
+        assertEquals("Mode: Agent", chipRunMode.text.toString())
+
+        controller.destroy()
+    }
+}

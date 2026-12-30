@@ -124,8 +124,50 @@ class SkyDroidUnitTest {
         assertEquals(ProviderType.KILO, ProviderType.fromName("kilo"))
         assertEquals(ProviderType.PHONE_LOCAL, ProviderType.fromName("phone_local"))
         assertEquals(ProviderType.KEYLESS, ProviderType.fromName("unknown"))
+        assertTrue(ProviderCatalog.findKeyless("particle-ai/particle-1:free").supportsVision)
         assertTrue(ProviderCatalog.findKeyless("gemma4:31b").supportsVision)
-        assertFalse(ProviderCatalog.findKilo("liquid/lfm-3-1.7b:free").supportsVision)
+        assertFalse(ProviderCatalog.findKilo("upstage/solar-mini-4-5-free").supportsVision)
+        val chain = ProviderCatalog.failoverChain(ProviderCatalog.findKeyless("gemma4:31b"), requireVision = true)
+        assertEquals("gemma4:31b", chain.first().id)
+        assertTrue(chain.size >= 8)
+    }
+
+    @Test
+    fun parseActions_supportsSingleAndBurstArrays() {
+        val single = client.parseActions("""{"action":"tap","x":750,"y":297}""")
+        assertEquals(1, single.size)
+        assertEquals(750f, single[0].x, 0.01f)
+
+        val burst = client.parseActions(
+            """Here you go: {"actions":[{"action":"tap","x":200,"y":760},{"action":"tap","x":820,"y":760},{"action":"swipe","x":500,"y":700,"x2":500,"y2":250}]}"""
+        )
+        assertEquals(3, burst.size)
+        assertEquals("tap", burst[0].action)
+        assertEquals("tap", burst[1].action)
+        assertEquals("swipe", burst[2].action)
+        assertEquals(250f, burst[2].y2, 0.01f)
+    }
+
+    @Test
+    fun autoFailover_rotatesPast429And503ToLiveModel() {
+        val ai = AiClient(client)
+        val candidates = listOf(
+            CloudPreset("dead-429", "Dead 429", "https://example.invalid", null, true, "test"),
+            CloudPreset("dead-503", "Dead 503", "https://example.invalid", null, true, "test"),
+            CloudPreset("live-ok", "Live OK", "https://example.invalid", null, true, "test")
+        )
+        val tried = mutableListOf<String>()
+        val (result, used) = ai.executeWithFailover(candidates) { c ->
+            tried.add(c.id)
+            when (c.id) {
+                "dead-429" -> throw RuntimeException("HTTP 429 rate limited")
+                "dead-503" -> throw RuntimeException("HTTP 503 unavailable")
+                else -> "OK"
+            }
+        }
+        assertEquals("OK", result)
+        assertEquals("live-ok", used.id)
+        assertEquals(listOf("dead-429", "dead-503", "live-ok"), tried)
     }
 
     @Test

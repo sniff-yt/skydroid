@@ -349,14 +349,7 @@ NO thinking. Never output done. Output ONE JSON action:
         }
     }
 
-    fun parseAction(raw: String): AgentAction {
-        var cleaned = raw.replace(Regex("(?is)<think>.*?</think>"), "").trim()
-        cleaned = cleaned.replace(Regex("(?i)^```(?:json)?\\s*|\\s*```$"), "").trim()
-        val jsonStr = if (cleaned.startsWith("{")) cleaned else {
-            Regex("\\{[^{}]*\\}").find(cleaned)?.value
-                ?: throw RuntimeException("Non-JSON: ${raw.take(90)}")
-        }
-        val o = JSONObject(jsonStr)
+    private fun objectToAction(o: JSONObject): AgentAction {
         val actName = o.optString("action", o.optString("cmd", "wait")).lowercase().trim()
         return AgentAction(
             action = actName,
@@ -372,4 +365,28 @@ NO thinking. Never output done. Output ONE JSON action:
             note = o.optString("note", "")
         )
     }
+
+    /** Parses either a single JSON action or a burst {"actions":[...]} array (max 6 actions). */
+    fun parseActions(raw: String): List<AgentAction> {
+        var cleaned = raw.replace(Regex("(?is)<think>.*?</think>"), "").trim()
+        cleaned = cleaned.replace(Regex("(?i)^```(?:json)?\\s*|\\s*```$"), "").trim()
+        // Extract outermost JSON object (handles nested {"actions":[{...}]}!)
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        if (start < 0 || end <= start) {
+            throw RuntimeException("Non-JSON: ${raw.take(90)}")
+        }
+        val o = JSONObject(cleaned.substring(start, end + 1))
+        val arr = o.optJSONArray("actions")
+        if (arr != null && arr.length() > 0) {
+            val out = mutableListOf<AgentAction>()
+            for (i in 0 until minOf(arr.length(), 6)) {
+                arr.optJSONObject(i)?.let { out.add(objectToAction(it)) }
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return listOf(objectToAction(o))
+    }
+
+    fun parseAction(raw: String): AgentAction = parseActions(raw).first()
 }

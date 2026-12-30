@@ -34,30 +34,33 @@ object ProviderCatalog {
     const val LLM7_BASE = "https://api.llm7.io/v1/chat/completions"
     const val POLLINATIONS_BASE = "https://text.pollinations.ai/openai"
 
-    /** Free & verified Kilo Gateway models (work with NO API key, or unlock 480+ with optional key). */
+    /** Free Kilo Gateway models (live-verified first; automatic failover handles 429/503 rotation). */
     val KILO_MODELS: List<CloudPreset> = listOf(
-        CloudPreset("liquid/lfm-3-1.7b:free", "LFM3 1.7B Free", KILO_BASE, null, false, "0.7s · Agent JSON"),
-        CloudPreset("upstage/solar-mini-4-5-free", "Solar Mini 4.5 Free", KILO_BASE, null, false, "0.9s · Fast"),
-        CloudPreset("kilo-auto/free", "Kilo Auto Free", KILO_BASE, null, false, "1.0s · Auto router"),
-        CloudPreset("reflection/beam-contributor", "Beam Contributor", KILO_BASE, null, false, "1.0s · Fast"),
-        CloudPreset("recursive/flint-v1.1:free", "Flint v1.1 Free", KILO_BASE, null, false, "1.7s · Smart"),
-        CloudPreset("stealth/glyph-cluster", "Glyph Cluster", KILO_BASE, null, false, "2.6s · Free"),
-        CloudPreset("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 VL Free", KILO_BASE, null, true, "Vision · Beta"),
-        CloudPreset("openrouter/free", "OpenRouter Free (via Kilo)", KILO_BASE, null, true, "Vision · Auto")
+        CloudPreset("upstage/solar-mini-4-5-free", "Solar Mini 4.5 Free", KILO_BASE, null, false, "0.7s · Fast UI"),
+        CloudPreset("reflection/beam-contributor", "Beam Contributor", KILO_BASE, null, false, "0.8s · Fast UI"),
+        CloudPreset("kilo-auto/free", "Kilo Auto Free", KILO_BASE, null, false, "1.0s · Auto"),
+        CloudPreset("particle-ai/particle-1:free", "Particle 1 Free (Vision)", KILO_BASE, null, true, "3.0s · Bullseye VL"),
+        CloudPreset("openrouter/free", "OpenRouter Free (Vision)", KILO_BASE, null, true, "Vision · Auto"),
+        CloudPreset("stealth/glyph-cluster", "Glyph Cluster", KILO_BASE, null, false, "1.7s · Free"),
+        CloudPreset("recursive/flint-v1.1:free", "Flint v1.1 Free", KILO_BASE, null, false, "2.8s · Smart"),
+        CloudPreset("liquid/lfm-3-1.7b:free", "LFM3 1.7B Free", KILO_BASE, null, false, "Agent JSON")
     )
 
-    /** 10 verified keyless (non-local, non-VPS) cloud models across Kilo, LLM7, and Pollinations. */
+    /**
+     * 10 verified keyless (non-local, non-VPS) cloud models ordered by live reliability & speed.
+     * Automatic failover instantly skips any model returning 429/503!
+     */
     val KEYLESS_CLOUD_MODELS: List<CloudPreset> = listOf(
-        CloudPreset("gemma4:31b", "LLM7 · Gemma 4 31B", LLM7_BASE, "unused", true, "1.1s · Vision"),
-        CloudPreset("liquid/lfm-3-1.7b:free", "Kilo · LFM3 1.7B", KILO_BASE, null, false, "0.7s · Fast UI"),
-        CloudPreset("upstage/solar-mini-4-5-free", "Kilo · Solar Mini 4.5", KILO_BASE, null, false, "0.9s · Fast UI"),
+        CloudPreset("particle-ai/particle-1:free", "Kilo · Particle 1 VL", KILO_BASE, null, true, "3.0s · Vision ★"),
+        CloudPreset("upstage/solar-mini-4-5-free", "Kilo · Solar Mini 4.5", KILO_BASE, null, false, "0.7s · Fast UI ★"),
+        CloudPreset("reflection/beam-contributor", "Kilo · Beam Contributor", KILO_BASE, null, false, "0.8s · Fast UI"),
         CloudPreset("kilo-auto/free", "Kilo · Auto Free", KILO_BASE, null, false, "1.0s · Auto"),
-        CloudPreset("reflection/beam-contributor", "Kilo · Beam Contributor", KILO_BASE, null, false, "1.0s · Fast UI"),
-        CloudPreset("recursive/flint-v1.1:free", "Kilo · Flint v1.1", KILO_BASE, null, false, "1.7s · Smart"),
-        CloudPreset("stealth/glyph-cluster", "Kilo · Glyph Cluster", KILO_BASE, null, false, "2.6s · Fast UI"),
+        CloudPreset("openrouter/free", "Kilo · OpenRouter Free", KILO_BASE, null, true, "Vision · Auto"),
+        CloudPreset("stealth/glyph-cluster", "Kilo · Glyph Cluster", KILO_BASE, null, false, "1.7s · Fast UI"),
+        CloudPreset("recursive/flint-v1.1:free", "Kilo · Flint v1.1", KILO_BASE, null, false, "2.8s · Smart"),
         CloudPreset("openai-fast", "Pollinations · OpenAI Fast", POLLINATIONS_BASE, null, false, "Anonymous"),
-        CloudPreset("nvidia/nemotron-3.5-super-vl:free", "Kilo · Nemotron 3.5 VL", KILO_BASE, null, true, "Vision"),
-        CloudPreset("openrouter/free", "Kilo · OpenRouter Free", KILO_BASE, null, true, "Vision")
+        CloudPreset("gemma4:31b", "LLM7 · Gemma 4 31B", LLM7_BASE, "unused", true, "Vision · Quota"),
+        CloudPreset("liquid/lfm-3-1.7b:free", "Kilo · LFM3 1.7B", KILO_BASE, null, false, "Agent JSON")
     )
 
     /** Non-gated on-device MediaPipe .task models (run 100% locally on the phone — zero VPS, zero internet). */
@@ -91,8 +94,28 @@ object ProviderCatalog {
 
     fun findKilo(id: String): CloudPreset =
         KILO_MODELS.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) }
-            ?: CloudPreset(id.trim().ifEmpty { KILO_MODELS.first().id }, id, KILO_BASE, null, id.contains("vl", true) || id.contains("vision", true) || id.contains("gemini", true) || id.contains("claude", true) || id.contains("gpt-4", true) || id.contains("gpt-5", true) || id.contains("gpt-6", true), "Custom")
+            ?: CloudPreset(
+                id.trim().ifEmpty { KILO_MODELS.first().id },
+                id,
+                KILO_BASE,
+                null,
+                id.contains("vl", true) || id.contains("vision", true) || id.contains("particle", true) ||
+                    id.contains("gemini", true) || id.contains("claude", true) || id.contains("gpt-4", true) ||
+                    id.contains("gpt-5", true) || id.contains("gpt-6", true),
+                "Custom"
+            )
 
     fun findPhoneModel(id: String): PhoneModelPreset =
         PHONE_LOCAL_MODELS.firstOrNull { it.id == id } ?: PHONE_LOCAL_MODELS[1]
+
+    /** Builds ordered automatic failover list starting with [primary], matching vision requirement first. */
+    fun failoverChain(primary: CloudPreset, requireVision: Boolean): List<CloudPreset> {
+        val pool = if (requireVision) {
+            KEYLESS_CLOUD_MODELS.filter { it.supportsVision } + KEYLESS_CLOUD_MODELS.filter { !it.supportsVision }
+        } else {
+            // Put fastest text models right behind primary for sub-second recovery!
+            KEYLESS_CLOUD_MODELS.filter { !it.supportsVision } + KEYLESS_CLOUD_MODELS.filter { it.supportsVision }
+        }
+        return (listOf(primary) + pool).distinctBy { "${it.endpoint}|${it.id}" }
+    }
 }

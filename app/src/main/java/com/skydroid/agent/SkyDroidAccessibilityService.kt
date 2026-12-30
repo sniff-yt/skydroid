@@ -620,7 +620,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private var screenshotGapMs = 1150L
+    private var screenshotGapMs = 900L
 
     private fun acquireWakeLock() {
         runCatching {
@@ -646,7 +646,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         acquireWakeLock()
         agentJob?.cancel()
         annotator.reset()
-        screenshotGapMs = 1150L
+        screenshotGapMs = 900L
 
         if (!fromIsland) {
             ChatStore.add(ChatRole.USER_APP, goal, tag = if (activeGameMode) "Game" else "App")
@@ -672,8 +672,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val maxSteps = Prefs.getMaxSteps(this)
         val isGame = activeGameMode
         val settleMs = Prefs.settleDelayMs(speed, isGame)
-        val maxSide = if (isGame) 416 else 512
-        val capQ = if (isGame) 50 else 58
+        val maxSide = if (isGame) 360 else 512
+        val capQ = if (isGame) 45 else 58
 
         ChatStore.add(ChatRole.SYSTEM, "Using $activeLabel")
         if (isGame && !modelHasVision) {
@@ -769,9 +769,9 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     val modeTag = if (useVision) "Vision" else "Fast UI"
                     setStatus(if (maxSteps == 0) "#$step · $modeTag" else "$step/$maxSteps · $modeTag")
 
-                    val (act, rawReply, llmMs) = try {
+                    val batch = try {
                         withContext(Dispatchers.IO) {
-                            aiClient.nextAction(this@SkyDroidAccessibilityService, isGame, goal, jpg, history, uiHints, note, activePkg)
+                            aiClient.nextActions(this@SkyDroidAccessibilityService, isGame, goal, jpg, history, uiHints, note, activePkg)
                         }
                     } catch (ce: kotlinx.coroutines.CancellationException) {
                         throw ce
@@ -783,21 +783,21 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         }
                         ChatStore.add(ChatRole.ERROR, "Step #$step retry ($consecutiveErrors): $err")
                         setStatus("Retry #$consecutiveErrors", running = true, isError = true)
-                        // Resilience fix: NEVER stop Game or Normal mode on a single timeout / 500 / bad JSON!
                         if (!isGame && consecutiveErrors >= 8) {
                             ChatStore.add(ChatRole.SYSTEM, "Paused after 8 consecutive errors.")
                             setStatus("Paused · error", running = false, isError = true)
                             return@launch
                         }
-                        delay(if (consecutiveErrors < 3) 900L else 2200L)
+                        delay(if (consecutiveErrors < 3) 700L else 1800L)
                         continue
                     }
 
                     consecutiveErrors = 0
                     if (!isActive) break
+                    val firstAct = batch.actions.first()
+                    val llmMs = batch.latencyMs
 
-                    // Ignore premature "done" right after a failed step so small models retry cleanly.
-                    if (!isGame && act.action == "done" &&
+                    if (!isGame && batch.actions.size == 1 && firstAct.action == "done" &&
                         (lastSummary.contains("FAIL") || lastSummary.startsWith("open_BLOCKED") || lastSummary == "no_input_focus")
                     ) {
                         badFormatHint = "Task not done yet because $lastSummary. Fix it first."
@@ -806,24 +806,37 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                         continue
                     }
 
-                    val sig = "${act.action}:${act.x.toInt()}:${act.y.toInt()}:${act.text}:${act.key}:${act.app}"
+                    val sig = batch.actions.joinToString("|") { "${it.action}:${it.x.toInt()}:${it.y.toInt()}:${it.text}:${it.key}:${it.app}" }
                     if (sig == lastSig) repeats++ else { lastSig = sig; repeats = 0 }
 
-                    val summary = executeAction(act, activePkg, target?.root)
-                    history.add(summary)
+                    val summaries = mutableListOf<String>()
+                    var doneNote: String? = null
+                    for ((idx, act) in batch.actions.withIndex()) {
+                        if (!isActive) break
+                        val s = executeAction(act, activePkg, target?.root)
+                        summaries.add(s)
+                        history.add(s)
+                        if (!isGame && act.action == "done") {
+                            doneNote = act.note.ifBlank { "Task completed." }
+                            break
+                        }
+                        if (idx < batch.actions.lastIndex) delay(24L)
+                    }
+
+                    val summaryText = summaries.joinToString(" → ")
                     setStatus("#$step · ${llmMs}ms", running = true)
                     val extra = if (jpg != null) " · cap ${capMs}ms · ${jpg.size / 1024}KB" else ""
                     val appShort = activePkg.substringAfterLast('.').ifEmpty { "home" }
+                    val burstTag = if (batch.actions.size > 1) " · x${batch.actions.size}" else ""
                     ChatStore.add(
                         ChatRole.ACTION,
-                        "$summary\n$rawReply",
+                        "$summaryText\n${batch.raw}",
                         latencyMs = llmMs,
-                        tag = "#$step · $modeTag · $appShort$extra"
+                        tag = "#$step · $modeTag$burstTag · ${batch.modelUsed} · $appShort$extra"
                     )
 
-                    if (!isGame && act.action == "done") {
-                        val doneMsg = act.note.ifBlank { "Task completed." }
-                        ChatStore.add(ChatRole.AI, doneMsg, latencyMs = llmMs, tag = "Done")
+                    if (doneNote != null) {
+                        ChatStore.add(ChatRole.AI, doneNote, latencyMs = llmMs, tag = "Done")
                         setStatus("Done · ${llmMs}ms", running = false)
                         return@launch
                     }

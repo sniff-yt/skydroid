@@ -19,8 +19,8 @@ object Prefs {
     private const val KEY_SHOW_VH_HUD = "show_virtual_hud"
 
     const val DEFAULT_MODEL = "qwen3-vl:2b-instruct-q4_K_M"
-    const val DEFAULT_KILO_MODEL = "liquid/lfm-3-1.7b:free"
-    const val DEFAULT_KEYLESS_MODEL = "gemma4:31b"
+    const val DEFAULT_KILO_MODEL = "upstage/solar-mini-4-5-free"
+    const val DEFAULT_KEYLESS_MODEL = "particle-ai/particle-1:free"
     const val DEFAULT_PHONE_MODEL = "qwen2.5-0.5b"
     const val DEFAULT_SPEED = "fast"
     const val DEFAULT_MAX_STEPS = 0 // 0 = Unlimited (∞)
