@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chipQuickTest: TextView
     private lateinit var chipTerminal: TextView
     private lateinit var chipGuide: TextView
+    private lateinit var chipPlayArena: TextView
     private lateinit var chipClear: TextView
     private lateinit var etChatInput: EditText
     private lateinit var btnChatSend: MaterialButton
@@ -207,6 +208,7 @@ class MainActivity : AppCompatActivity() {
         chipQuickTest = findViewById(R.id.chipQuickTest)
         chipTerminal = findViewById(R.id.chipTerminal)
         chipGuide = findViewById(R.id.chipGuide)
+        chipPlayArena = findViewById(R.id.chipPlayArena)
         chipClear = findViewById(R.id.chipClear)
         etChatInput = findViewById(R.id.etChatInput)
         btnChatSend = findViewById(R.id.btnChatSend)
@@ -271,7 +273,7 @@ class MainActivity : AppCompatActivity() {
     private fun attachResponsiveTouch() {
         listOf(
             btnToggleIsland, btnTabChat, btnTabModels, btnTabSetup,
-            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipTerminal, chipGuide, chipClear, btnChatSend,
+            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipTerminal, chipGuide, chipPlayArena, chipClear, btnChatSend,
             btnUseKeyless, btnTestKeyless, btnUseKilo, btnTestKilo,
             btnPhoneAction, btnPhoneDelete, btnAutoConfig, btnPullModel, btnUseCustom, btnTestCustom,
             btnEnableAccess, btnRecordDemo, btnMacros, btnModeApp, btnModeGame
@@ -328,6 +330,7 @@ class MainActivity : AppCompatActivity() {
 
         chipTerminal.setOnClickListener { openTerminalDialog() }
         chipGuide.setOnClickListener { openWebGuideDialog() }
+        chipPlayArena.setOnClickListener { startActivity(Intent(this, PlayArenaActivity::class.java)) }
         chipClear.setOnClickListener { ChatStore.clear() }
         btnChatSend.setOnClickListener { submitChatBar() }
         etChatInput.setOnEditorActionListener { _, actionId, _ ->

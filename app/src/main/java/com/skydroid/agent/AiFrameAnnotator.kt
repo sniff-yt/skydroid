@@ -137,11 +137,13 @@ class AiFrameAnnotator {
         val h = out.height.toFloat()
         val activeBoxes = boxes.ifEmpty { ScreenGridMapper.buildGrid(out.width, out.height) }
 
-        // Crisp Set-of-Marks numbered boxes (high contrast for ultra-fast small-model grounding!)
-        val tSize = (minOf(w, h) * 0.042f).coerceIn(10f, 19f)
+        // Crisp Set-of-Marks numbered boxes — TOP-LEFT corner badges NEVER cover buttons or targets!
+        val tSize = (minOf(w, h) * 0.032f).coerceIn(9f, 15f)
         badgeText.textSize = tSize
-        val padX = tSize * 0.40f
-        val padY = tSize * 0.26f
+        boxStroke.color = Color.argb(90, 78, 141, 245)
+        badgeBg.color = Color.argb(155, 11, 12, 18)
+        val padX = tSize * 0.34f
+        val padY = tSize * 0.22f
 
         for (b in activeBoxes) {
             val l = (b.left / 1000f * w).coerceIn(0f, w - 1f)
@@ -153,15 +155,15 @@ class AiFrameAnnotator {
 
             val num = b.id.toString()
             val tw = badgeText.measureText(num)
-            val bx = if (b.isUiElement) (l + tw / 2f + padX).coerceIn(tw / 2f + 2f, w - tw / 2f - 2f) else rect.centerX()
-            val by = if (b.isUiElement) (t + tSize * 0.55f + 2f).coerceIn(tSize, h - tSize) else rect.centerY()
+            val bx = (l + tw / 2f + padX + 2f).coerceIn(tw / 2f + 2f, w - tw / 2f - 2f)
+            val by = (t + tSize * 0.65f + 2f).coerceIn(tSize, h - tSize)
             badgeRect.set(
                 bx - tw / 2f - padX,
                 by - tSize * 0.65f - padY,
                 bx + tw / 2f + padX,
                 by + tSize * 0.25f + padY
             )
-            c.drawRoundRect(badgeRect, 6f, 6f, badgeBg)
+            c.drawRoundRect(badgeRect, 5f, 5f, badgeBg)
             c.drawText(num, bx, by + tSize * 0.14f, badgeText)
         }
 

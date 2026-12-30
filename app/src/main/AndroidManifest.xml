@@ -34,6 +34,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".PlayArenaActivity"
+            android:exported="false" />
+
         <receiver
             android:name=".NotificationReplyReceiver"
             android:exported="false">

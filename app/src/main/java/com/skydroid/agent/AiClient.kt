@@ -41,6 +41,7 @@ class AiClient(
     companion object {
         const val PROMOTION_COOLDOWN_MS = 10L * 60L * 1000L // 10 min for account/promo limit
         const val FREE_WINDOW_COOLDOWN_MS = 45L * 1000L     // 45s for Pollinations network window
+        const val MODEL_ERROR_COOLDOWN_MS = 90L * 1000L     // 90s for dead/503/504/timeout model
 
         const val FRIENDLY_KILO_LIMIT_MSG =
             "Free Kilo limit reached — add a free Kilo key in Models, switch to Local Phone AI, or connect Ollama VPS."
@@ -48,9 +49,28 @@ class AiClient(
             "Free cloud rate limit reached — wait a minute, add a free Kilo key in Models, switch to Local Phone AI, or connect Ollama VPS."
 
         private val hostCooldowns = ConcurrentHashMap<String, Long>()
+        private val modelCooldowns = ConcurrentHashMap<String, Long>()
 
         fun clearCooldowns() {
             hostCooldowns.clear()
+            modelCooldowns.clear()
+        }
+
+        fun modelCooldownKey(endpoint: String, modelId: String): String =
+            "${extractHost(endpoint)}|${modelId.lowercase()}"
+
+        fun isModelOnCooldown(
+            endpoint: String,
+            modelId: String,
+            currentTimeMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            val key = modelCooldownKey(endpoint, modelId)
+            val until = modelCooldowns[key] ?: return false
+            if (currentTimeMs >= until) {
+                modelCooldowns.remove(key, until)
+                return false
+            }
+            return true
         }
 
         fun extractHost(endpoint: String): String =
@@ -119,9 +139,9 @@ class AiClient(
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(28, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -133,30 +153,28 @@ class AiClient(
         hostCooldowns[cooldownKey(endpoint, hasApiKey)] = until
     }
 
+    private fun recordModelCooldown(endpoint: String, modelId: String, durationMs: Long) {
+        modelCooldowns[modelCooldownKey(endpoint, modelId)] = nowMs() + durationMs
+    }
+
     private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean, gameProfile: GameProfile? = null): String = if (gameMode) {
         buildString {
-            append("Play this Android game ULTRA FAST. Screen is mapped into NUMBERED BOXES (1..N) + 0..1000 grid.\n")
-            append("Your AI-only virtual keyboard & mouse are ALWAYS visible automatically on the AI frame.\n")
+            append("Play this Android game FAST on a 0..1000 grid (0,0 top-left, 1000,1000 bottom-right). Boxes 1..N are labeled in top-left corners.\n")
             if (gameProfile != null) {
-                append("GAME GUIDE: ").append(gameProfile.controlsHint).append('\n')
+                append("GUIDE: ").append(gameProfile.controlsHint).append('\n')
             }
             append(
                 """
-                ROBLOX/GAME MENU: If you see a green PLAY button (Roblox/game menu), tap its exact center FIRMLY once (or box ID) and wait 1.5s for the game to load — do NOT hover or tap repeatedly while loading!
-                Use sub_box (1..9) to refine precision taps inside a box, macro to replay saved combos, or browse if unsure how to play a game or level.
-                Prefer shortest BOX JSON for speed (exact x,y also allowed). ZERO thinking. Never output done:
+                ZERO thinking. Never output done. If you see a PLAY/JOIN/START button, tap its exact center (x,y) FIRMLY once and wait 1500ms.
+                Output ONLY valid JSON:
+                {"action":"tap","x":500,"y":650}
                 {"action":"tap","box":14}
-                {"action":"tap","box":14,"sub_box":5}
                 {"actions":[{"action":"tap","box":14},{"action":"tap","box":18}]}
-                {"action":"rapid_tap","box":14,"count":6,"ms":55}
-                {"action":"hold","box":17,"ms":500}
-                {"action":"swipe","from_box":18,"to_box":10,"ms":160}
-                {"action":"tap","x":820,"y":760}
-                {"action":"key","key":"w|a|s|d|up|down|left|right|space|e|f|q|shift|1|2|3","ms":320}
-                {"action":"macro","macro":"combo_name"}
-                {"action":"browse","query":"how to play ..."}
+                {"action":"rapid_tap","x":820,"y":760,"count":5,"ms":55}
+                {"action":"hold","x":200,"y":760,"ms":500}
+                {"action":"swipe","x":500,"y":700,"x2":500,"y2":250,"ms":160}
+                {"action":"key","key":"w|a|s|d|space|e|f","ms":320}
                 {"action":"wait","ms":1500}
-                {"action":"shell","cmd":"device|screen|battery|games"}
                 """.trimIndent()
             )
         }
@@ -295,13 +313,14 @@ class AiClient(
         for (c in candidates) {
             if (attempts >= limit) break
             val hasKey = hasApiKeyFor(c)
-            // Respect anonymous host cooldowns (authenticated user keys bypass anonymous limits!).
-            if (!hasKey && isEndpointOnCooldown(c.endpoint, hasApiKey = false)) {
+            // Respect anonymous host cooldowns AND per-model cooldowns (e.g. openrouter/free 504).
+            if ((!hasKey && isEndpointOnCooldown(c.endpoint, hasApiKey = false)) ||
+                isModelOnCooldown(c.endpoint, c.id, nowMs())
+            ) {
                 skippedCooldown++
-                if (c.endpoint.contains("kilo.ai", ignoreCase = true)) {
+                if (c.endpoint.contains("kilo.ai", ignoreCase = true) && isEndpointOnCooldown(c.endpoint, hasApiKey = false)) {
                     sawKiloLimit = true
                 }
-                sawAnyLimit = true
                 continue
             }
             attempts++
@@ -325,10 +344,14 @@ class AiClient(
                     if (!hasKey) {
                         recordCooldown(c.endpoint, hasApiKey = false, durationMs = FREE_WINDOW_COOLDOWN_MS)
                     }
+                } else if (httpCode in listOf(502, 503, 504) || e is java.net.SocketTimeoutException) {
+                    recordModelCooldown(c.endpoint, c.id, MODEL_ERROR_COOLDOWN_MS)
                 } else if (httpCode == 429) {
                     sawAnyLimit = true
                     if (isKilo && inspectText.contains("promotion", ignoreCase = true)) {
                         sawKiloLimit = true
+                    } else {
+                        recordModelCooldown(c.endpoint, c.id, FREE_WINDOW_COOLDOWN_MS)
                     }
                 }
             }

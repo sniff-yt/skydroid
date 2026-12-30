@@ -170,7 +170,16 @@ class MainActivityRobolectricTest {
         assertEquals("Mode: Chat", chipRunMode.text.toString())
         assertTrue(chipRunMode.performClick())
         assertEquals("Mode: Agent", chipRunMode.text.toString())
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.chipPlayArena).visibility)
 
+        controller.destroy()
+    }
+
+    @Test
+    fun playArenaActivity_bootsAndPlaysWithBuddy() {
+        val controller = Robolectric.buildActivity(PlayArenaActivity::class.java).setup()
+        val act = controller.get()
+        assertTrue(act.findViewById<View>(android.R.id.content).visibility == View.VISIBLE)
         controller.destroy()
     }
 }

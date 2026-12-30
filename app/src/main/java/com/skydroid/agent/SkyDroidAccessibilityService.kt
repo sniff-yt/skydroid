@@ -1054,17 +1054,17 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         val useFineGrid = Prefs.isFineGridEnabled(this)
         val settleMs = Prefs.settleDelayMs(speed, isGame)
         val maxSide = if (isGame) {
-            if (useFineGrid) 480 else 360
+            if (useFineGrid) 560 else 512
         } else {
-            if (useFineGrid) 540 else 512
+            if (useFineGrid) 580 else 512
         }
-        val capQ = if (isGame) 48 else 58
+        val capQ = if (isGame) 65 else 66
 
         lastDeviceProfile = runCatching { DeviceTerminal.profileSummary(this, screenW, screenH, "") }.getOrDefault("")
         lastShellOutput = ""
         ChatStore.add(ChatRole.SYSTEM, "Using $activeLabel\nPhone: $lastDeviceProfile")
         if (isGame && !modelHasVision) {
-            ChatStore.add(ChatRole.SYSTEM, "Tip: $activeLabel is text-only; pick OpenRouter Free or Qwen3-VL for games.")
+            ChatStore.add(ChatRole.SYSTEM, "Tip: $activeLabel is text-only; pick Particle 1 VL or Qwen3-VL for games.")
         }
 
         setStatus("Starting…", running = true)
@@ -1411,7 +1411,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         cursorView?.visibility = View.INVISIBLE
         demoOverlay?.visibility = View.INVISIBLE
         try {
-            delay(25L)
+            delay(45L)
             return suspendCancellableCoroutine<CaptureResult> { cont ->
                 try {
                     takeScreenshot(
@@ -1447,7 +1447,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                                         screenH = tmp
                                     }
                                     val longest = maxOf(soft.width, soft.height).coerceAtLeast(1)
-                                    scaled = if (longest > maxSide) {
+                                    val sBmp = if (longest > maxSide) {
                                         val s = maxSide.toFloat() / longest
                                         val nw = (soft.width * s).toInt().coerceAtLeast(1)
                                         val nh = (soft.height * s).toInt().coerceAtLeast(1)
@@ -1455,13 +1455,13 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                                     } else {
                                         soft
                                     }
-                                    if (scaled !== soft) {
+                                    scaled = sBmp
+                                    if (sBmp !== soft) {
                                         soft.recycle()
                                         soft = null
                                     }
 
                                     // Sample clean pre-annotation frame for accurate diff verification & reflex targeting
-                                    val sBmp = scaled ?: return
                                     val sample = FrameDiffVerifier.sampleBitmap(sBmp, 16, 16)
                                     val diffRes = FrameDiffVerifier.recordFrame(sample)
                                     val diffNote = if (recordDiff && diffRes != null) diffRes.note else ""

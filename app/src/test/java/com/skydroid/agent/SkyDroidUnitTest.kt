@@ -450,6 +450,50 @@ class SkyDroidUnitTest {
     }
 
     @Test
+    fun modelCooldown_skips504ModelWithoutBlockingHealthySibling() {
+        AiClient.clearCooldowns()
+        try {
+            var now = 2_000_000L
+            val ai = AiClient(client, nowMs = { now })
+            val candidates = listOf(
+                CloudPreset("openrouter/free", "OR Free", ProviderCatalog.KILO_BASE, null, true, "t"),
+                CloudPreset("particle-ai/particle-1:free", "Particle 1", ProviderCatalog.KILO_BASE, null, true, "t")
+            )
+
+            // Turn 1: openrouter/free throws HTTP 504 -> must cool down ONLY openrouter/free and succeed on particle-1
+            val tried1 = mutableListOf<String>()
+            val (res1, used1) = ai.executeWithFailover(candidates, maxAttempts = 4) { c ->
+                tried1.add(c.id)
+                if (c.id == "openrouter/free") {
+                    throw HttpProviderException(504, c.id, c.endpoint, """{"error":"Gateway Timeout"}""")
+                }
+                "OK_PARTICLE"
+            }
+            assertEquals("OK_PARTICLE", res1)
+            assertEquals("particle-ai/particle-1:free", used1.id)
+            assertEquals(listOf("openrouter/free", "particle-ai/particle-1:free"), tried1)
+            assertTrue(AiClient.isModelOnCooldown(ProviderCatalog.KILO_BASE, "openrouter/free", now))
+            assertFalse(AiClient.isModelOnCooldown(ProviderCatalog.KILO_BASE, "particle-ai/particle-1:free", now))
+            assertFalse(ai.isEndpointOnCooldown(ProviderCatalog.KILO_BASE, hasApiKey = false))
+
+            // Turn 2: openrouter/free is skipped immediately (0 wasted 504 wait!)
+            val tried2 = mutableListOf<String>()
+            val (_, used2) = ai.executeWithFailover(candidates, maxAttempts = 4) { c ->
+                tried2.add(c.id)
+                "OK_FAST"
+            }
+            assertEquals("particle-ai/particle-1:free", used2.id)
+            assertEquals(listOf("particle-ai/particle-1:free"), tried2)
+
+            // After 90s cooldown expires, openrouter/free is eligible again
+            now += AiClient.MODEL_ERROR_COOLDOWN_MS + 1L
+            assertFalse(AiClient.isModelOnCooldown(ProviderCatalog.KILO_BASE, "openrouter/free", now))
+        } finally {
+            AiClient.clearCooldowns()
+        }
+    }
+
+    @Test
     fun frameDiffVerifier_detectsIdenticalAndChangedFramesAndEmptySafe() {
         FrameDiffVerifier.reset()
         try {

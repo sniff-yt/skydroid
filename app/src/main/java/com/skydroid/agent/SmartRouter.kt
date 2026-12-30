@@ -18,13 +18,14 @@ data class RouteDecision(
  */
 object SmartRouter {
     private val visionCandidates = listOf(
+        CloudPreset("particle-ai/particle-1:free", "Particle 1 Free", ProviderCatalog.KILO_BASE, null, true, "0.8s · Vision"),
         CloudPreset("openrouter/free", "OpenRouter Free", ProviderCatalog.KILO_BASE, null, true, "Vision"),
-        CloudPreset("particle-ai/particle-1:free", "Particle 1 Free", ProviderCatalog.KILO_BASE, null, true, "Vision"),
         CloudPreset("gemma4:31b", "LLM7 · Gemma 4 31B", ProviderCatalog.LLM7_BASE, "unused", true, "Vision")
     )
 
     private val fastTextCandidates = listOf(
-        CloudPreset("upstage/solar-mini-4-5-free", "Solar Mini 4.5 Free", ProviderCatalog.KILO_BASE, null, false, "Fast UI"),
+        CloudPreset("upstage/solar-mini-4-5-free", "Solar Mini 4.5 Free", ProviderCatalog.KILO_BASE, null, false, "0.7s · Fast"),
+        CloudPreset("reflection/beam-contributor", "Beam Contributor", ProviderCatalog.KILO_BASE, null, false, "0.9s · Fast"),
         CloudPreset("kilo-auto/free", "Kilo Auto Free", ProviderCatalog.KILO_BASE, null, false, "Auto"),
         CloudPreset("openai-fast", "Pollinations Fast", ProviderCatalog.POLLINATIONS_BASE, null, false, "Anonymous")
     )
@@ -56,11 +57,12 @@ object SmartRouter {
             return RouteDecision(ProviderType.PHONE_LOCAL, Prefs.getPhoneModel(ctx), "Phone Local selected")
         }
 
-        // 2 & 3. Pick fastest live Vision or Text cloud model skipping endpoints on cooldown.
+        // 2 & 3. Pick fastest live Vision or Text cloud model skipping cooled-down hosts AND models.
         val pool = if (requireVision) visionCandidates else fastTextCandidates
         val liveCloud = pool.firstOrNull { preset ->
             val authForHost = hasKiloKey && preset.endpoint == ProviderCatalog.KILO_BASE
-            !AiClient.isHostOnCooldown(preset.endpoint, hasApiKey = authForHost)
+            !AiClient.isHostOnCooldown(preset.endpoint, hasApiKey = authForHost) &&
+                !AiClient.isModelOnCooldown(preset.endpoint, preset.id)
         }
         if (liveCloud != null) {
             val routeProvider = when {
