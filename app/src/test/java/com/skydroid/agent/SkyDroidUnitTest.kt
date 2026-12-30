@@ -95,43 +95,55 @@ class SkyDroidUnitTest {
     }
 
     @Test
-    fun keylessModels_hasTenUniqueEntriesAndCorrectVisionFlags() {
+    fun keylessModels_hasTenUniqueVisionOnlyEntries() {
         assertEquals(10, KeylessModels.ALL.size)
         assertEquals(10, KeylessModels.ALL.map { it.id }.toSet().size)
+        assertTrue(KeylessModels.ALL.all { it.supportsVision })
         assertTrue(KeylessModels.supportsVision("qwen3-vl:2b-instruct-q4_K_M"))
         assertTrue(KeylessModels.supportsVision("qwen3.5:0.8b"))
+        assertTrue(KeylessModels.supportsVision("qwen3.5:2b"))
+        assertTrue(KeylessModels.supportsVision("qwen2.5vl:3b"))
         assertTrue(KeylessModels.supportsVision("moondream:latest"))
+        assertTrue(KeylessModels.supportsVision("granite3.2-vision:2b"))
+        assertTrue(KeylessModels.supportsVision("llava-phi3:latest"))
         assertTrue(KeylessModels.supportsVision("glm-ocr:latest"))
-        assertFalse(KeylessModels.supportsVision("lfm3:1.7b"))
-        assertFalse(KeylessModels.supportsVision("gemma3:1b"))
+        // Custom text-only tags are still detected as non-vision if manually typed
         assertFalse(KeylessModels.supportsVision("llama3.2:1b"))
-        assertFalse(KeylessModels.supportsVision("llama3.2:3b"))
-        assertFalse(KeylessModels.supportsVision("qwen3:1.7b"))
-        assertFalse(KeylessModels.supportsVision("phi4-mini:latest"))
+        assertFalse(KeylessModels.supportsVision("gemma3:1b"))
         // Custom vision tags still default cleanly
         assertTrue(KeylessModels.supportsVision("qwen3-vl:4b"))
     }
 
     @Test
-    fun providerCatalog_validatesKiloKeylessAndPhoneModels() {
-        assertEquals(10, ProviderCatalog.KEYLESS_CLOUD_MODELS.size)
-        assertEquals(10, ProviderCatalog.KEYLESS_CLOUD_MODELS.map { it.id }.toSet().size)
+    fun providerCatalog_allModelsAreVisionOnlyAndLocalUsesLiteRtLm() {
+        assertTrue(ProviderCatalog.KEYLESS_CLOUD_MODELS.size >= 4)
+        assertEquals(
+            ProviderCatalog.KEYLESS_CLOUD_MODELS.size,
+            ProviderCatalog.KEYLESS_CLOUD_MODELS.map { it.id }.toSet().size
+        )
         assertTrue(ProviderCatalog.KEYLESS_CLOUD_MODELS.all { it.endpoint.startsWith("https://") })
+        assertTrue(ProviderCatalog.KEYLESS_CLOUD_MODELS.all { it.supportsVision })
         assertTrue(ProviderCatalog.KILO_MODELS.isNotEmpty())
         assertTrue(ProviderCatalog.KILO_MODELS.all { it.endpoint == ProviderCatalog.KILO_BASE })
-        assertEquals(3, ProviderCatalog.PHONE_LOCAL_MODELS.size)
-        assertTrue(ProviderCatalog.PHONE_LOCAL_MODELS.all { it.downloadUrl.endsWith(".task") })
+        assertTrue(ProviderCatalog.KILO_MODELS.all { it.supportsVision })
+        assertEquals(6, ProviderCatalog.PHONE_LOCAL_MODELS.size)
+        assertTrue(ProviderCatalog.PHONE_LOCAL_MODELS.all { it.supportsVision })
+        assertTrue(ProviderCatalog.PHONE_LOCAL_MODELS.all { it.downloadUrl.endsWith(".litertlm") })
+        assertTrue(ProviderCatalog.PHONE_LOCAL_MODELS.all { it.downloadUrl.startsWith("https://huggingface.co/litert-community/") })
         assertEquals(ProviderType.KILO, ProviderType.fromName("kilo"))
         assertEquals(ProviderType.PHONE_LOCAL, ProviderType.fromName("phone_local"))
         assertEquals(ProviderType.KEYLESS, ProviderType.fromName("unknown"))
         assertTrue(ProviderCatalog.findKeyless("particle-ai/particle-1:free").supportsVision)
         assertTrue(ProviderCatalog.findKeyless("gemma4:31b").supportsVision)
-        assertFalse(ProviderCatalog.findKilo("upstage/solar-mini-4-5-free").supportsVision)
+        assertTrue(ProviderCatalog.findKilo("openrouter/free").supportsVision)
+        // Legacy removed text-only ID falls back to Vision default
+        assertEquals("particle-ai/particle-1:free", ProviderCatalog.findKeyless("openai-fast").id)
+        assertEquals("lfm2.5-vl-450m-int4", ProviderCatalog.findPhoneModel("qwen2.5-0.5b").id)
         val visionChain = ProviderCatalog.failoverChain(ProviderCatalog.findKeyless("gemma4:31b"), requireVision = true)
         assertEquals("gemma4:31b", visionChain.first().id)
         assertTrue(visionChain.isNotEmpty() && visionChain.all { it.supportsVision })
-        val textChain = ProviderCatalog.failoverChain(ProviderCatalog.findKeyless("upstage/solar-mini-4-5-free"), requireVision = false)
-        assertTrue(textChain.size >= 8)
+        val fallbackChain = ProviderCatalog.failoverChain(ProviderCatalog.findKeyless("openrouter/free"), requireVision = false)
+        assertTrue(fallbackChain.isNotEmpty() && fallbackChain.all { it.supportsVision })
     }
 
     @Test
@@ -416,9 +428,9 @@ class SkyDroidUnitTest {
         try {
             val ai = AiClient(client)
             val candidates = listOf(
-                CloudPreset("kilo-1", "Kilo 1", ProviderCatalog.KILO_BASE, null, false, "t"),
-                CloudPreset("kilo-2", "Kilo 2", ProviderCatalog.KILO_BASE, null, false, "t"),
-                CloudPreset("openai-fast", "Pollinations", ProviderCatalog.POLLINATIONS_BASE, null, false, "t")
+                CloudPreset("kilo-1", "Kilo 1", ProviderCatalog.KILO_BASE, null, true, "t"),
+                CloudPreset("kilo-2", "Kilo 2", ProviderCatalog.KILO_BASE, null, true, "t"),
+                CloudPreset("gemma4:31b", "LLM7", ProviderCatalog.LLM7_BASE, "unused", true, "t")
             )
             var thrown: RuntimeException? = null
             try {
@@ -445,7 +457,7 @@ class SkyDroidUnitTest {
             assertEquals(AiClient.FRIENDLY_KILO_LIMIT_MSG, thrown?.message)
             assertFalse(thrown?.message.orEmpty().contains("{"))
             assertTrue(AiClient.isNonRetryableError(thrown?.message.orEmpty()))
-            assertTrue(ai.isEndpointOnCooldown(ProviderCatalog.POLLINATIONS_BASE, hasApiKey = false))
+            assertTrue(ai.isEndpointOnCooldown(ProviderCatalog.LLM7_BASE, hasApiKey = false))
         } finally {
             AiClient.clearCooldowns()
         }
@@ -739,5 +751,15 @@ class SkyDroidUnitTest {
         } finally {
             AiClient.clearCooldowns()
         }
+    }
+
+    @Test
+    fun chatStore_supportsBuddyRole() {
+        ChatStore.clear()
+        ChatStore.add(ChatRole.USER_BUDDY, "Open Roblox", tag = "Buddy")
+        val last = ChatStore.snapshot().last()
+        assertEquals(ChatRole.USER_BUDDY, last.role)
+        assertEquals("Open Roblox", last.text)
+        ChatStore.clear()
     }
 }

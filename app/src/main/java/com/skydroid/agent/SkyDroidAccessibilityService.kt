@@ -2,10 +2,6 @@ package com.skydroid.agent
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -16,7 +12,6 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -37,8 +32,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.app.NotificationCompat
-import androidx.core.app.RemoteInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,8 +53,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
             private set
 
         fun isEnabled(): Boolean = instance != null
-        private const val NOTIF_CHANNEL_ID = "skydroid_live"
-        private const val NOTIF_ID = 4201
 
         val MENU_PLAY_LABELS: Set<String> = setOf("play", "join", "start")
         private val INTERACTIVE_ACTIONS: Set<String> = setOf(
@@ -147,7 +138,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
     private val annotator = AiFrameAnnotator()
 
     private lateinit var wm: WindowManager
-    private lateinit var nm: NotificationManager
 
     // Cute draggable M3 Expressive circular Buddy
     private var buddyRoot: LinearLayout? = null
@@ -210,13 +200,10 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ChatStore.init(this)
-        ensureNotifChannel()
         activeGameMode = Prefs.isGameMode(this)
         refreshScreenSize()
         ChatStore.add(ChatRole.SYSTEM, "Accessibility connected (${screenW}x${screenH})")
-        updateLiveNotification("Ready", running = false)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -231,95 +218,12 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         macroJob?.cancel()
         macroJob = null
         hideOverlay()
-        if (::nm.isInitialized) {
-            runCatching { nm.cancel(NOTIF_ID) }
-        }
         scope.cancel()
         instance = null
         super.onDestroy()
     }
 
     fun isAgentRunning(): Boolean = agentJob?.isActive == true
-
-    private fun ensureNotifChannel() {
-        val ch = NotificationChannel(
-            NOTIF_CHANNEL_ID,
-            "SkyDroid Live Updates",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "Live status and quick reply for SkyDroid"
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-        }
-        nm.createNotificationChannel(ch)
-    }
-
-    private fun updateLiveNotification(text: String, running: Boolean = isAgentRunning()) {
-        if (!::nm.isInitialized) return
-        runCatching {
-            val openPi = PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-
-            val replyIntent = Intent(this, NotificationReplyReceiver::class.java)
-                .setAction(NotificationReplyReceiver.ACTION_REPLY)
-            val replyPi = PendingIntent.getBroadcast(
-                this,
-                1,
-                replyIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            )
-            val remoteInput = RemoteInput.Builder(NotificationReplyReceiver.KEY_TEXT_REPLY)
-                .setLabel("Command SkyDroid…")
-                .build()
-            val replyAction = NotificationCompat.Action.Builder(
-                R.drawable.ic_send,
-                "Command",
-                replyPi
-            ).addRemoteInput(remoteInput).build()
-
-            val extras = Bundle().apply {
-                putBoolean("android.requestPromotedOngoing", true)
-            }
-
-            val builder = NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_spark)
-                .setContentTitle(if (running) "SkyDroid running" else "SkyDroid Buddy")
-                .setContentText(text)
-                .setColor(Color.parseColor("#4E8DF5"))
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setSilent(true)
-                .setCategory(Notification.CATEGORY_PROGRESS)
-                .setContentIntent(openPi)
-                .addAction(replyAction)
-                .addExtras(extras)
-
-            if (running) {
-                val stopPi = PendingIntent.getBroadcast(
-                    this,
-                    2,
-                    Intent(this, NotificationReplyReceiver::class.java).setAction(NotificationReplyReceiver.ACTION_STOP),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-                builder.addAction(R.drawable.ic_stop, "Stop", stopPi)
-                builder.setProgress(0, 0, true)
-            }
-
-            val notif = builder.build()
-            if (Build.VERSION.SDK_INT >= 36) {
-                runCatching {
-                    val m = notif.javaClass.getMethod("setShortCriticalText", CharSequence::class.java)
-                    m.invoke(notif, text.take(14))
-                }
-            }
-            nm.notify(NOTIF_ID, notif)
-        }
-    }
 
     /** Uses maximumWindowMetrics (Joyride pattern) so coordinates always match physical gesture space. */
     private fun refreshScreenSize() {
@@ -896,7 +800,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         expandedPanel = drawer
         ensureCursorOverlay()
 
-        updateLiveNotification("Buddy ready · tap Command", running = false)
         if (startExpanded) {
             setExpanded(true, focusInput = true)
         }
@@ -911,8 +814,8 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
         goalEt?.setText("")
         setExpanded(false)
-        ChatStore.add(ChatRole.USER_ISLAND, goal, tag = "Buddy")
-        startAgent(goal, fromIsland = true, goHomeIfInSelf = false)
+        ChatStore.add(ChatRole.USER_BUDDY, goal, tag = "Buddy")
+        startAgent(goal, logUserMessage = false, goHomeIfInSelf = false)
     }
 
     fun hideOverlay() {
@@ -934,7 +837,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         cursorChip = null
         goalEt = null
         actionBtn = null
-        updateLiveNotification("Ready", running = false)
     }
 
     private fun setStatus(msg: String, running: Boolean? = null, isError: Boolean = false) {
@@ -965,7 +867,6 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                 cursorView?.visibility = if (running && Prefs.showAiCursor(this@SkyDroidAccessibilityService)) View.VISIBLE else View.GONE
                 updateOverlayFlags(focusable = false, keepScreenOn = running)
             }
-            updateLiveNotification(msg, running = running ?: isAgentRunning())
         }
     }
 
@@ -1070,23 +971,23 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun startAgent(goal: String, fromIsland: Boolean = false, goHomeIfInSelf: Boolean = true) {
+    fun startAgent(goal: String, logUserMessage: Boolean = true, goHomeIfInSelf: Boolean = true) {
         val cleanGoal = goal.trim().ifEmpty {
             if (activeGameMode) "Play the game and keep progressing" else "Inspect the screen and help the user"
         }
         showOverlay(startExpanded = false)
-        if (!fromIsland) {
+        if (logUserMessage) {
             ChatStore.add(ChatRole.USER_APP, cleanGoal, tag = if (activeGameMode) "Game" else "App")
         }
 
         val provider = Prefs.getProvider(this)
         if (provider == ProviderType.OLLAMA && Prefs.getVpsUrl(this).isEmpty()) {
-            ChatStore.add(ChatRole.ERROR, "No VPS URL set. Open Models to pick Kilo / Keyless Cloud / Phone AI, or enter your VPS URL.")
+            ChatStore.add(ChatRole.ERROR, "No VPS URL set. Open Models to pick Kilo / Keyless Cloud / Local Vision AI, or enter your VPS URL.")
             setStatus("Pick model", running = false, isError = true)
             return
         }
         if (provider == ProviderType.PHONE_LOCAL && !LocalPhoneEngine.isDownloaded(this, ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(this)))) {
-            ChatStore.add(ChatRole.ERROR, "Phone AI model not downloaded yet. Open Models → Phone Local AI → Download.")
+            ChatStore.add(ChatRole.ERROR, "On-device Vision model not downloaded yet. Open Models → Local Vision AI → Download.")
             setStatus("Download AI", running = false, isError = true)
             return
         }
@@ -1126,7 +1027,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
         lastShellOutput = ""
         ChatStore.add(ChatRole.SYSTEM, "Using $activeLabel\nPhone: $lastDeviceProfile")
         if (isGame && !modelHasVision) {
-            ChatStore.add(ChatRole.SYSTEM, "Tip: $activeLabel is text-only; pick Particle 1 VL or Qwen3-VL for games.")
+            ChatStore.add(ChatRole.SYSTEM, "Tip: $activeLabel is non-vision; pick a Vision model in Models for games.")
         }
 
         setStatus("Starting…", running = true)
@@ -1186,7 +1087,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     if (!modelHasVision && (isGame || !useUiBoxes)) {
                         blindRetries++
                         if (blindRetries >= 2) {
-                            val msg = "Text-only model (${activeLabel}) can't see this screen or game — pick a Vision model in Models or open an app with readable buttons. Stopped safely to prevent accidental taps."
+                            val msg = "Non-vision model (${activeLabel}) can't see this screen or game — pick a Vision model in Models. Stopped safely to prevent accidental taps."
                             ChatStore.add(ChatRole.ERROR, msg)
                             setStatus("Paused · no vision", running = false, isError = true)
                             return@launch
@@ -1214,7 +1115,7 @@ class SkyDroidAccessibilityService : AccessibilityService() {
                     }
                     val uiHints = ""
 
-                    // Never send images to a text-only model; otherwise hybrid Fast-UI vs Vision.
+                    // Hybrid Fast-UI vs Vision: send screenshots in games, canvas screens, or retries (never to custom non-vision tags).
                     val useVision = modelHasVision && (isGame || !useUiBoxes || repeats >= 2)
                     var jpg: ByteArray? = null
                     var capMs = 0L

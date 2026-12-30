@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 
 enum class ChatRole {
     USER_APP,
-    USER_ISLAND,
+    USER_BUDDY,
     AI,
     ACTION,
     ERROR,
@@ -28,8 +28,8 @@ data class ChatMessage(
 )
 
 /**
- * Shared live message bus between the Origin/Dynamic Island overlay and MainActivity's Chat Area.
- * Any prompt typed in the Dynamic Island immediately shows up in the Chat Area along with
+ * Shared live message bus between the M3 Expressive Buddy drawer and MainActivity's Chat Area.
+ * Any prompt typed in the Buddy drawer immediately shows up in the Chat Area along with
  * every AI response, action, raw error, and latency measurement.
  * Persists up to 100 recent messages in SharedPreferences when [init] has been called.
  */
@@ -72,7 +72,11 @@ object ChatStore {
             for (i in startIdx until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val roleName = obj.optString("role", ChatRole.SYSTEM.name)
-                val role = runCatching { ChatRole.valueOf(roleName) }.getOrDefault(ChatRole.SYSTEM)
+                val role = if (roleName == "USER_ISLAND") {
+                    ChatRole.USER_BUDDY
+                } else {
+                    runCatching { ChatRole.valueOf(roleName) }.getOrDefault(ChatRole.SYSTEM)
+                }
                 val text = obj.optString("text", "")
                 val meta = obj.optString("meta", "")
                 val id = obj.optLong("id", (i + 1).toLong())

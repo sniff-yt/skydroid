@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 /**
  * REAL Android runtime test workaround (Robolectric on SDK 34) since /dev/kvm is absent in CI.
  * Actually boots MainActivity, inflates activity_main.xml, clicks every tab/button/toggle,
- * verifies ChatStore Island->Chat live sync, and validates provider switching end-to-end!
+ * verifies ChatStore Buddy->Chat live sync, and validates provider switching end-to-end!
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -90,11 +90,21 @@ class MainActivityRobolectricTest {
 
         val spGames = activity.findViewById<android.widget.Spinner>(R.id.spGameProfile)
         assertEquals(GameKnowledge.ALL.size + 1, spGames.adapter.count)
-        assertEquals("Buddy", activity.findViewById<TextView>(R.id.btnToggleIsland).text.toString())
+        assertEquals("Buddy", activity.findViewById<TextView>(R.id.btnToggleBuddy).text.toString())
+        assertEquals("lfm2.5-vl-450m-int4", Prefs.getPhoneModel(activity))
+        assertEquals("particle-ai/particle-1:free", Prefs.getKiloModel(activity))
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.chipTerminal).visibility)
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.chipGuide).visibility)
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnRecordDemo).visibility)
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnMacros).visibility)
+
+        // Verify Dynamic Island NotificationReplyReceiver was removed cleanly from manifest
+        val pm = activity.packageManager
+        val pkgInfo = pm.getPackageInfo(activity.packageName, android.content.pm.PackageManager.GET_RECEIVERS or android.content.pm.PackageManager.GET_PERMISSIONS)
+        val receiverNames = pkgInfo.receivers?.map { it.name }.orEmpty()
+        assertTrue(receiverNames.none { it.contains("NotificationReplyReceiver") })
+        val perms = pkgInfo.requestedPermissions?.toList().orEmpty()
+        assertTrue(perms.none { it == "android.permission.POST_PROMOTED_NOTIFICATIONS" })
 
         // Verify Smart Auto-Router, Reflex Mode, and Fine Grid switches respond cleanly
         val swRouter = activity.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swSmartRouter)
@@ -149,10 +159,10 @@ class MainActivityRobolectricTest {
         assertEquals(View.GONE, panelModels.visibility)
         assertEquals(View.GONE, panelSetup.visibility)
 
-        // Simulate Quick Bar / Notification Reply prompt -> verify it appears live in rvChat!
+        // Simulate Buddy drawer prompt -> verify it appears live in rvChat!
         val rvChat = activity.findViewById<RecyclerView>(R.id.rvChat)
         val chatEmptyBox = activity.findViewById<View>(R.id.chatEmptyBox)
-        ChatStore.add(ChatRole.USER_ISLAND, "Play the game", tag = "Buddy")
+        ChatStore.add(ChatRole.USER_BUDDY, "Play the game", tag = "Buddy")
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         // 2 provider-switch system logs + 1 Buddy prompt = 3 messages
         assertEquals(3, rvChat.adapter?.itemCount)

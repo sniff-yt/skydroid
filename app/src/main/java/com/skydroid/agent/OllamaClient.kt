@@ -378,8 +378,8 @@ Output ONLY valid JSON:
     }
 
     private fun JSONObject.numOrDefault(key: String, def: Float): Float {
-        if (!has(key) || isNull(key)) return def
-        val f = when (val v = opt(key)) {
+        val v = opt(key) ?: return def
+        val f = when (v) {
             is Number -> v.toFloat()
             is String -> v.trim().toFloatOrNull() ?: def
             else -> def

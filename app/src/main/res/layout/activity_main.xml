@@ -66,7 +66,7 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnToggleIsland"
+            android:id="@+id/btnToggleBuddy"
             style="@style/Widget.Material3.Button"
             android:layout_width="wrap_content"
             android:layout_height="42dp"
@@ -245,7 +245,7 @@
             </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Conditional recovery pill bar (shown ONLY on cloud rate limit or text-only Game warning — zero clutter!) -->
+        <!-- Conditional recovery pill bar (shown ONLY on cloud rate limit or non-vision custom tag in Game Mode) -->
         <LinearLayout
             android:id="@+id/bannerLimitRecovery"
             android:layout_width="match_parent"
@@ -535,7 +535,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:fontFamily="sans-serif-medium"
-                                android:text="Keyless Cloud (10 models)"
+                                android:text="Keyless Cloud (Vision)"
                                 android:textColor="@color/md_on_surface"
                                 android:textSize="16sp" />
 
@@ -544,7 +544,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="No VPS · No API key · LLM7, Kilo &amp; Pollinations"
+                                android:text="No VPS · No API key · Kilo &amp; LLM7 Vision only"
                                 android:textColor="@color/md_on_surface_variant"
                                 android:textSize="12sp" />
                         </LinearLayout>
@@ -612,7 +612,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- PROVIDER 2: KILO API -->
+            <!-- PROVIDER 2: KILO API (VISION ONLY) -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardKilo"
                 android:layout_width="match_parent"
@@ -645,7 +645,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:fontFamily="sans-serif-medium"
-                                android:text="Kilo API"
+                                android:text="Kilo API (Vision)"
                                 android:textColor="@color/md_on_surface"
                                 android:textSize="16sp" />
 
@@ -653,7 +653,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Free without key · Optional key for 480+ models"
+                                android:text="Free Vision models · Optional key for higher limits"
                                 android:textColor="@color/md_on_surface_variant"
                                 android:textSize="12sp" />
                         </LinearLayout>
@@ -735,7 +735,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- PROVIDER 3: LOCAL PHONE AI (ON-DEVICE, NOT VPS!) -->
+            <!-- PROVIDER 3: LOCAL PHONE VISION AI (ON-DEVICE LITERT-LM) -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardPhone"
                 android:layout_width="match_parent"
@@ -768,7 +768,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:fontFamily="sans-serif-medium"
-                                android:text="Local AI (On-Phone)"
+                                android:text="Local Vision AI (On-Phone)"
                                 android:textColor="@color/md_on_surface"
                                 android:textSize="16sp" />
 
@@ -777,8 +777,8 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Text-only · no Vision/Games · sleep guard ON"
-                                android:textColor="@color/md_warning"
+                                android:text="On-device Vision (.litertlm) · Offline · LiteRT-LM"
+                                android:textColor="@color/md_on_surface_variant"
                                 android:textSize="12sp" />
                         </LinearLayout>
 
@@ -859,7 +859,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- PROVIDER 4: OLLAMA VPS (SELF-HOSTED) -->
+            <!-- PROVIDER 4: OLLAMA VPS (SELF-HOSTED VISION) -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardOllama"
                 android:layout_width="match_parent"
@@ -892,7 +892,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:fontFamily="sans-serif-medium"
-                                android:text="Ollama VPS (Self-Hosted)"
+                                android:text="Ollama VPS (Vision)"
                                 android:textColor="@color/md_on_surface"
                                 android:textSize="16sp" />
 
@@ -901,7 +901,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Optional · connect your own server"
+                                android:text="Optional · 10 Vision models on your server"
                                 android:textColor="@color/md_on_surface_variant"
                                 android:textSize="12sp" />
                         </LinearLayout>

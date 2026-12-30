@@ -1,10 +1,7 @@
 package com.skydroid.agent
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.TypedValue
@@ -18,7 +15,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -45,7 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootLayout: LinearLayout
     private lateinit var statusDotHeader: View
     private lateinit var tvSubtitle: TextView
-    private lateinit var btnToggleIsland: MaterialButton
+    private lateinit var btnToggleBuddy: MaterialButton
     private lateinit var btnTabChat: TextView
     private lateinit var btnTabModels: TextView
     private lateinit var btnTabSetup: TextView
@@ -161,12 +157,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         ChatStore.init(this)
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
-        }
-
         rootLayout = findViewById(R.id.rootLayout)
         val sidePad = dp(16)
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
@@ -201,7 +191,7 @@ class MainActivity : AppCompatActivity() {
     private fun bindViews() {
         statusDotHeader = findViewById(R.id.statusDotHeader)
         tvSubtitle = findViewById(R.id.tvSubtitle)
-        btnToggleIsland = findViewById(R.id.btnToggleIsland)
+        btnToggleBuddy = findViewById(R.id.btnToggleBuddy)
         btnTabChat = findViewById(R.id.btnTabChat)
         btnTabModels = findViewById(R.id.btnTabModels)
         btnTabSetup = findViewById(R.id.btnTabSetup)
@@ -293,7 +283,7 @@ class MainActivity : AppCompatActivity() {
     /** Crisp zero-lag spring press + haptic feedback on every interactive control. */
     private fun attachResponsiveTouch() {
         listOf(
-            btnToggleIsland, btnTabChat, btnTabModels, btnTabSetup,
+            btnToggleBuddy, btnTabChat, btnTabModels, btnTabSetup,
             chipTestAi, chipDemoSettings, btnRecModels, btnRecKey, btnRecLocal, btnRecSlow,
             chipRunMode, chipTerminal, chipGuide, chipPlayArena, chipClear, btnChatSend,
             btnUseKeyless, btnTestKeyless, btnUseKilo, btnTestKilo,
@@ -328,7 +318,7 @@ class MainActivity : AppCompatActivity() {
             val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(this))
             if (LocalPhoneEngine.isDownloaded(this, preset)) {
                 Prefs.setProvider(this, ProviderType.PHONE_LOCAL)
-                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Phone AI · ${preset.label} (text-only · sleep guard ON)")
+                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Vision AI · ${preset.label} (offline · LiteRT-LM)")
                 refreshUI()
             } else {
                 selectTab(1)
@@ -349,7 +339,7 @@ class MainActivity : AppCompatActivity() {
                 selectTab(2)
                 return@setOnClickListener
             }
-            svc.startAgent("Open Settings", fromIsland = false, goHomeIfInSelf = true)
+            svc.startAgent("Open Settings", logUserMessage = true, goHomeIfInSelf = true)
         }
 
         // Cute interactive Buddy preview right on the empty Chat screen!
@@ -387,7 +377,7 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
-        btnToggleIsland.setOnClickListener {
+        btnToggleBuddy.setOnClickListener {
             saveFields()
             val svc = SkyDroidAccessibilityService.instance
             if (svc == null) {
@@ -477,8 +467,8 @@ class MainActivity : AppCompatActivity() {
             sendChatPrompt("Reply ONLY: OK")
         }
 
-        // 3) Local Phone AI (on-device MediaPipe .task — NOT VPS!)
-        val phoneLabels = ProviderCatalog.PHONE_LOCAL_MODELS.map { "${it.label} · ${it.sizeLabel} · Text-only" }
+        // 3) Local Vision AI (on-device LiteRT-LM .litertlm — NOT VPS!)
+        val phoneLabels = ProviderCatalog.PHONE_LOCAL_MODELS.map { "${it.label} · ${it.sizeLabel} · Vision" }
         spPhoneModel.adapter = darkSpinnerAdapter(phoneLabels)
         val pIdx = ProviderCatalog.PHONE_LOCAL_MODELS.indexOfFirst { it.id == Prefs.getPhoneModel(this) }.coerceAtLeast(0)
         spPhoneModel.setSelection(pIdx)
@@ -496,7 +486,7 @@ class MainActivity : AppCompatActivity() {
             Prefs.setPhoneModel(this, preset.id)
             if (LocalPhoneEngine.isDownloaded(this, preset)) {
                 Prefs.setProvider(this, ProviderType.PHONE_LOCAL)
-                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Phone AI · ${preset.label} (text-only · sleep guard ON)")
+                ChatStore.add(ChatRole.SYSTEM, "Switched to Local Vision AI · ${preset.label} (offline · LiteRT-LM)")
                 refreshUI()
             } else {
                 downloadPhoneModel(preset)
@@ -1007,7 +997,7 @@ class MainActivity : AppCompatActivity() {
                 selectTab(2)
                 return
             }
-            svc.startAgent(text, fromIsland = false, goHomeIfInSelf = true)
+            svc.startAgent(text, logUserMessage = true, goHomeIfInSelf = true)
         } else {
             sendChatPrompt(text)
         }
@@ -1043,14 +1033,14 @@ class MainActivity : AppCompatActivity() {
             btnPhoneAction.text = if (downloaded) "Use On-Phone" else "Download (${preset.sizeLabel})"
             btnPhoneDelete.visibility = if (downloaded) View.VISIBLE else View.GONE
             tvPhoneStatus.text = if (downloaded) {
-                "Text-only · offline · no Vision/Games · sleep guard ON"
+                "Vision ready · offline · LiteRT-LM · sleep guard ON"
             } else {
-                "Text-only · no Vision/Games · sleep guard ON"
+                "On-device Vision (.litertlm) · LiteRT-LM · sleep guard ON"
             }
             tvPhoneStatus.setTextColor(
                 ContextCompat.getColor(
                     this,
-                    if (downloaded) R.color.md_on_surface_variant else R.color.md_warning
+                    if (downloaded) R.color.md_secondary else R.color.md_on_surface_variant
                 )
             )
         }
@@ -1073,12 +1063,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshUI() {
         val accessOn = SkyDroidAccessibilityService.isEnabled()
-        val islandOn = SkyDroidAccessibilityService.instance?.isOverlayShowing() == true
+        val buddyOn = SkyDroidAccessibilityService.instance?.isOverlayShowing() == true
         val isGame = Prefs.isGameMode(this)
         val provider = Prefs.getProvider(this)
         val activeLabel = aiClient.activeLabel(this)
         val hasVision = aiClient.supportsVision(this)
-        val capTag = if (hasVision) "Vision" else "Text-only"
+        val capTag = if (hasVision) "Vision" else "Non-vision"
         val cooldownSummary = AiClient.activeCooldownSummary()
 
         val primary = ContextCompat.getColor(this, R.color.md_primary)
@@ -1114,13 +1104,13 @@ class MainActivity : AppCompatActivity() {
         tvActiveProviderPill.text = "Active: $activeLabel · $capTag" + (if (cooldownSummary != null) " · $cooldownSummary" else "")
         tvActiveProviderPill.setTextColor(if (cooldownSummary != null || (isGame && !hasVision)) warn else ok)
         tvEmptyProvider.text = if (provider == ProviderType.PHONE_LOCAL) {
-            "$activeLabel · Text-only\nSafe for app UI (double-tap sleep guard ON)."
+            "$activeLabel · Offline Vision\nLiteRT-LM on-device · AI keyboard & sleep guard ON."
         } else {
             "$activeLabel · $capTag\nAI-only keyboard & boxes active automatically."
         }
         refreshPhoneCard()
 
-        // Conditional recovery bar (shown ONLY on cloud limit or blind Game Mode warning — zero permanent clutter)
+        // Conditional recovery bar (shown ONLY on cloud limit or non-vision custom tag in Game Mode)
         when {
             cooldownSummary != null -> {
                 bannerLimitRecovery.visibility = View.VISIBLE
@@ -1165,7 +1155,7 @@ class MainActivity : AppCompatActivity() {
         val headerWarn = cooldownSummary != null || (isGame && !hasVision)
         statusDotHeader.background = pillDrawable(if (headerWarn) warn else if (accessOn) ok else primary)
         tvSubtitle.text = if (cooldownSummary != null) "$activeLabel · $cooldownSummary" else "$activeLabel · $capTag"
-        btnToggleIsland.text = if (islandOn) "Hide" else "Buddy"
+        btnToggleBuddy.text = if (buddyOn) "Hide" else "Buddy"
     }
 
     private fun saveFields() {

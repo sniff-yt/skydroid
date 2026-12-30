@@ -1,8 +1,15 @@
 package com.skydroid.agent
 
 import android.content.Context
-import com.google.mediapipe.tasks.genai.llminference.LlmInference
-import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -12,21 +19,24 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
- * Real on-device LLM inference running directly on the user's phone via MediaPipe tasks-genai.
- * Zero VPS, zero API key, zero internet required after downloading the .task file!
+ * On-device multimodal Vision LLM inference running directly on the user's phone
+ * via Google LiteRT-LM Android (0.19.1, CPU + vision backend).
+ * Zero VPS, zero API key, zero internet required after downloading the .litertlm file.
  */
 object LocalPhoneEngine {
-    private const val MIN_MODEL_BYTES = 10_000_000L
-    private const val MAX_TOKENS = 1024
-    private const val MAX_TOP_K = 16
+    private const val MIN_MODEL_BYTES = 50_000_000L
+    private const val MAX_NUM_TOKENS = 2048
+    private const val MAX_OUTPUT_TOKENS = 192
     private const val MAX_PROMPT_CHARS = 2400
     private const val GENERATE_TIMEOUT_SEC = 90L
+
+    private val THINK_BLOCK = Regex("(?is)<think>.*?</think>")
 
     @Volatile
     private var execThread: Thread? = null
 
     private val exec = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "SkyDroid-LocalLLM").apply {
+        Thread(r, "SkyDroid-LocalVision").apply {
             isDaemon = true
             execThread = this
         }
@@ -34,7 +44,7 @@ object LocalPhoneEngine {
 
     private val dlClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.MINUTES)
+        .readTimeout(20, TimeUnit.MINUTES)
         .followRedirects(true)
         .build()
 
@@ -42,7 +52,10 @@ object LocalPhoneEngine {
     private var loadedPath: String? = null
 
     @Volatile
-    private var llm: LlmInference? = null
+    private var engine: Engine? = null
+
+    @Volatile
+    private var activeConversation: Conversation? = null
 
     fun modelFile(ctx: Context, preset: PhoneModelPreset): File {
         val dir = File(ctx.filesDir, "local_models").apply { mkdirs() }
@@ -68,7 +81,10 @@ object LocalPhoneEngine {
     ): File {
         val target = modelFile(ctx, preset)
         val tmp = File(target.parentFile, "${target.name}.part")
-        val req = Request.Builder().url(preset.downloadUrl).header("User-Agent", "SkyDroid/3.4").build()
+        val req = Request.Builder()
+            .url(preset.downloadUrl)
+            .header("User-Agent", "SkyDroid/3.9")
+            .build()
         try {
             dlClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -119,49 +135,78 @@ object LocalPhoneEngine {
     }
 
     private fun closeInternal() {
-        runCatching { llm?.close() }
-        llm = null
+        runCatching { activeConversation?.cancelProcess() }
+        activeConversation = null
+        val cur = engine
+        engine = null
         loadedPath = null
+        if (cur != null) {
+            runCatching { cur.close() }
+        }
     }
 
-    private fun ensureLoaded(ctx: Context, preset: PhoneModelPreset): LlmInference {
+    private fun ensureLoaded(ctx: Context, preset: PhoneModelPreset): Engine {
         val f = modelFile(ctx, preset)
         if (!isDownloaded(ctx, preset)) {
-            throw RuntimeException("Model ${preset.label} not downloaded yet. Open Models tab → Download.")
+            throw RuntimeException("Vision model ${preset.label} not downloaded yet. Open Models tab → Download.")
         }
-        val cur = llm
+        val cur = engine
         if (cur != null && loadedPath == f.absolutePath) return cur
         closeInternal()
-        // All bundled .task files use ekv1280 (1280-token KV cache); 1024 leaves safe headroom
-        // while avoiding truncation on prompt + JSON response.
-        val opts = LlmInference.LlmInferenceOptions.builder()
-            .setModelPath(f.absolutePath)
-            .setMaxTokens(MAX_TOKENS)
-            .setMaxTopK(MAX_TOP_K)
-            .build()
-        val created = LlmInference.createFromOptions(ctx.applicationContext, opts)
-        llm = created
+
+        val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+        val cacheDir = File(ctx.cacheDir, "litertlm_cache").apply { mkdirs() }
+        val config = EngineConfig(
+            modelPath = f.absolutePath,
+            backend = Backend.CPU(threadCount = threads),
+            visionBackend = Backend.CPU(threadCount = threads),
+            maxNumTokens = MAX_NUM_TOKENS,
+            maxNumImages = 1,
+            cacheDir = cacheDir.absolutePath
+        )
+        val created = Engine(config)
+        // Store reference only after initialize() succeeds; never close a failed engine.
+        created.initialize()
+        engine = created
         loadedPath = f.absolutePath
         return created
     }
 
-    private fun runInference(engine: LlmInference, prompt: String, deterministic: Boolean): String {
+    private fun runInference(
+        eng: Engine,
+        systemPrompt: String,
+        prompt: String,
+        jpegBytes: ByteArray?,
+        deterministic: Boolean
+    ): String {
         val trimmed = if (prompt.length > MAX_PROMPT_CHARS) prompt.take(MAX_PROMPT_CHARS) else prompt
-        return try {
-            val sessionOpts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                .setTemperature(if (deterministic) 0.0f else 0.4f)
-                .setTopK(if (deterministic) 1 else MAX_TOP_K)
-                .setTopP(if (deterministic) 1.0f else 0.9f)
-                .build()
-            val session = LlmInferenceSession.createFromOptions(engine, sessionOpts)
+        val convConfig = ConversationConfig(
+            systemInstruction = if (systemPrompt.isNotBlank()) Contents.of(systemPrompt) else null,
+            samplerConfig = SamplerConfig(
+                topK = if (deterministic) 1 else 16,
+                topP = if (deterministic) 1.0 else 0.9,
+                temperature = if (deterministic) 0.0 else 0.4
+            ),
+            maxOutputToken = MAX_OUTPUT_TOKENS,
+            thinkingConfig = ThinkingConfig(enableThinking = false)
+        )
+        return eng.createConversation(convConfig).use { conv ->
+            activeConversation = conv
             try {
-                session.addQueryChunk(trimmed)
-                session.generateResponse().orEmpty().trim()
+                val inputContents = if (jpegBytes != null && jpegBytes.isNotEmpty()) {
+                    Contents.of(listOf(Content.ImageBytes(jpegBytes), Content.Text(trimmed)))
+                } else {
+                    Contents.of(trimmed)
+                }
+                val reply = conv.sendMessage(inputContents)
+                val text = reply.contents.contents
+                    .filterIsInstance<Content.Text>()
+                    .joinToString("") { it.text }
+                    .ifBlank { reply.toString() }
+                text.replace(THINK_BLOCK, "").trim()
             } finally {
-                runCatching { session.close() }
+                if (activeConversation === conv) activeConversation = null
             }
-        } catch (_: Throwable) {
-            engine.generateResponse(trimmed).orEmpty().trim()
         }
     }
 
@@ -169,26 +214,30 @@ object LocalPhoneEngine {
         ctx: Context,
         preset: PhoneModelPreset,
         prompt: String,
+        jpegBytes: ByteArray? = null,
+        systemPrompt: String = "",
         deterministic: Boolean = false
     ): Pair<String, Long> {
         val appCtx = ctx.applicationContext
         val future = exec.submit<Pair<String, Long>> {
             val t0 = System.currentTimeMillis()
-            val engine = ensureLoaded(appCtx, preset)
-            val reply = runInference(engine, prompt, deterministic)
+            val eng = ensureLoaded(appCtx, preset)
+            val reply = runInference(eng, systemPrompt, prompt, jpegBytes, deterministic)
             reply to (System.currentTimeMillis() - t0)
         }
         return try {
             future.get(GENERATE_TIMEOUT_SEC, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {
+            runCatching { activeConversation?.cancelProcess() }
             future.cancel(true)
-            throw RuntimeException("Local AI timed out after ${GENERATE_TIMEOUT_SEC}s")
+            throw RuntimeException("Local Vision AI timed out after ${GENERATE_TIMEOUT_SEC}s")
         } catch (e: InterruptedException) {
+            runCatching { activeConversation?.cancelProcess() }
             future.cancel(true)
             Thread.currentThread().interrupt()
             throw e
         } catch (e: java.util.concurrent.ExecutionException) {
-            throw (e.cause as? RuntimeException) ?: RuntimeException(e.cause?.message ?: "Local AI error", e.cause)
+            throw (e.cause as? RuntimeException) ?: RuntimeException(e.cause?.message ?: "Local Vision AI error", e.cause)
         }
     }
 
@@ -201,4 +250,3 @@ object LocalPhoneEngine {
         runCatching { future.get(5, TimeUnit.SECONDS) }
     }
 }
-

@@ -610,7 +610,7 @@ class PlayArenaActivity : AppCompatActivity() {
             } else {
                 delay(Random.nextLong(290L, 480L))
                 val ref = runCatching { aiArena.runReflexTarget() }.getOrNull() ?: (trueTx to trueTy)
-                ref to if (raceUseCloudVision) "Reflex (Local is text-only)" else "Reflex"
+                ref to "Reflex"
             }
 
             if (!raceRunning || roundResolved || myGen != raceGen || myRound != raceRound) return@launch

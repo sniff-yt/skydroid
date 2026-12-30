@@ -62,7 +62,7 @@ class ChatAdapter : RecyclerView.Adapter<ChatAdapter.VH>() {
                     floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(8), dp(8), dp(22), dp(22)),
                     strokeColor = 0
                 )
-                ChatRole.USER_ISLAND -> BubbleStyle(
+                ChatRole.USER_BUDDY -> BubbleStyle(
                     Gravity.END,
                     ContextCompat.getColor(ctx, R.color.md_primary_container),
                     ContextCompat.getColor(ctx, R.color.md_on_primary_container),
