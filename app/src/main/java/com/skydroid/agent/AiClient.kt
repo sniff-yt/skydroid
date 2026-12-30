@@ -89,11 +89,26 @@ class AiClient(
                 l.contains("http 402")
         }
 
+        fun isHostOnCooldown(
+            endpoint: String,
+            hasApiKey: Boolean,
+            currentTimeMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            val key = cooldownKey(endpoint, hasApiKey)
+            val until = hostCooldowns[key] ?: return false
+            if (currentTimeMs >= until) {
+                hostCooldowns.remove(key, until)
+                return false
+            }
+            return true
+        }
+
         fun isNonRetryableError(message: String): Boolean {
             val l = message.lowercase()
             return l.contains("free kilo limit reached") ||
                 l.contains("free cloud rate limit reached") ||
                 l.contains("no vps url") ||
+                l.contains("no custom api key") ||
                 l.contains("not downloaded")
         }
 
@@ -110,15 +125,8 @@ class AiClient(
         .retryOnConnectionFailure(true)
         .build()
 
-    fun isEndpointOnCooldown(endpoint: String, hasApiKey: Boolean): Boolean {
-        val key = cooldownKey(endpoint, hasApiKey)
-        val until = hostCooldowns[key] ?: return false
-        if (nowMs() >= until) {
-            hostCooldowns.remove(key, until)
-            return false
-        }
-        return true
-    }
+    fun isEndpointOnCooldown(endpoint: String, hasApiKey: Boolean): Boolean =
+        isHostOnCooldown(endpoint, hasApiKey, nowMs())
 
     private fun recordCooldown(endpoint: String, hasApiKey: Boolean, durationMs: Long) {
         val until = nowMs() + durationMs
@@ -127,20 +135,27 @@ class AiClient(
 
     private fun systemPrompt(gameMode: Boolean, hideOpen: Boolean, gameProfile: GameProfile? = null): String = if (gameMode) {
         buildString {
-            append("Play this Android game ULTRA FAST. Screen is mapped into NUMBERED BOXES (1..24) + 0..1000 grid.\n")
+            append("Play this Android game ULTRA FAST. Screen is mapped into NUMBERED BOXES (1..N) + 0..1000 grid.\n")
+            append("Your AI-only virtual keyboard & mouse are ALWAYS visible automatically on the AI frame.\n")
             if (gameProfile != null) {
                 append("GAME GUIDE: ").append(gameProfile.controlsHint).append('\n')
             }
             append(
                 """
+                ROBLOX/GAME MENU: If you see a green PLAY button (Roblox/game menu), tap its exact center FIRMLY once (or box ID) and wait 1.5s for the game to load — do NOT hover or tap repeatedly while loading!
+                Use sub_box (1..9) to refine precision taps inside a box, macro to replay saved combos, or browse if unsure how to play a game or level.
                 Prefer shortest BOX JSON for speed (exact x,y also allowed). ZERO thinking. Never output done:
                 {"action":"tap","box":14}
+                {"action":"tap","box":14,"sub_box":5}
                 {"actions":[{"action":"tap","box":14},{"action":"tap","box":18}]}
                 {"action":"rapid_tap","box":14,"count":6,"ms":55}
                 {"action":"hold","box":17,"ms":500}
                 {"action":"swipe","from_box":18,"to_box":10,"ms":160}
                 {"action":"tap","x":820,"y":760}
                 {"action":"key","key":"w|a|s|d|up|down|left|right|space|e|f|q|shift|1|2|3","ms":320}
+                {"action":"macro","macro":"combo_name"}
+                {"action":"browse","query":"how to play ..."}
+                {"action":"wait","ms":1500}
                 {"action":"shell","cmd":"device|screen|battery|games"}
                 """.trimIndent()
             )
@@ -148,14 +163,19 @@ class AiClient(
     } else {
         val lines = mutableListOf(
             "Control Android ULTRA FAST using NUMBERED BOXES (1..N) shown on screen & UI list (or 0..1000 x,y).",
+            "Your AI-only virtual keyboard & mouse are ALWAYS visible automatically on the AI frame.",
+            "If you see a green PLAY button (Roblox/game menu), tap its exact center FIRMLY once (or box ID) and wait 1.5s for the game to load — do NOT hover or tap repeatedly while loading!",
             "ZERO thinking. NO prose. Output ONE JSON action only:",
             """{"action":"tap","box":3}""",
+            """{"action":"tap","box":3,"sub_box":5}""",
             """{"action":"tap","x":500,"y":500}""",
             """{"action":"double_tap","box":3}""",
             """{"action":"hold","box":3,"ms":650}""",
             """{"action":"swipe","from_box":18,"to_box":6,"ms":180}""",
             """{"action":"type","text":"hello"}""",
             """{"action":"key","key":"back|home|recents|enter|backspace|space|esc"}""",
+            """{"action":"macro","macro":"saved_name"}""",
+            """{"action":"browse","query":"how to play ..."}""",
             """{"action":"shell","cmd":"device|screen|battery|memory|apps|games|ime"}"""
         )
         if (!hideOpen) {
@@ -164,8 +184,8 @@ class AiClient(
         lines.add("""{"action":"wait","ms":300}""")
         lines.add("""{"action":"done","note":"ok"}""")
         lines.add(
-            if (hideOpen) "Tap the matching numbered box."
-            else "Use open ONLY if target app is not already APP. Prefer box IDs for speed."
+            if (hideOpen) "Tap the matching numbered box (use sub_box 1..9 for small targets, or browse if unsure)."
+            else "Use open ONLY if target app is not already APP. Prefer box IDs (and sub_box 1..9) for speed."
         )
         lines.joinToString("\n")
     }
@@ -205,11 +225,46 @@ class AiClient(
         append("\nJSON:")
     }
 
+    private fun normalizeCustomUrl(raw: String): String {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return Prefs.DEFAULT_CUSTOM_URL
+        return if (cleaned.startsWith("http://", ignoreCase = true) || cleaned.startsWith("https://", ignoreCase = true)) {
+            cleaned
+        } else {
+            "https://$cleaned"
+        }
+    }
+
+    private fun hasPhoneModelDownloaded(ctx: Context): Boolean = runCatching {
+        LocalPhoneEngine.isDownloaded(ctx, ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx)))
+    }.getOrDefault(false)
+
+    private fun runCustomChat(
+        ctx: Context,
+        system: String,
+        user: String,
+        jpegBytes: ByteArray?,
+        maxTokens: Int,
+        temp: Double
+    ): Triple<String, Long, String> {
+        val url = normalizeCustomUrl(Prefs.getCustomUrl(ctx))
+        val key = Prefs.getCustomKey(ctx).ifBlank {
+            throw RuntimeException("No Custom API key set. Add your API key in Models → Custom API.")
+        }
+        val model = Prefs.getCustomModel(ctx)
+        val (raw, dt) = openAiChat(
+            url, key, model, system, user, jpegBytes,
+            maxTokens = maxTokens, temp = temp, disableThinking = false
+        )
+        return Triple(raw, dt, model)
+    }
+
     fun activeLabel(ctx: Context): String = when (Prefs.getProvider(ctx)) {
         ProviderType.KILO -> "Kilo · ${Prefs.getKiloModel(ctx).substringAfterLast('/')}"
         ProviderType.KEYLESS -> ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx)).label
         ProviderType.PHONE_LOCAL -> "Phone · ${ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx)).label}"
         ProviderType.OLLAMA -> "VPS · ${Prefs.getModel(ctx)}"
+        ProviderType.CUSTOM -> "Custom · ${Prefs.getCustomModel(ctx).substringAfterLast('/')}"
     }
 
     fun supportsVision(ctx: Context): Boolean = when (Prefs.getProvider(ctx)) {
@@ -217,6 +272,7 @@ class AiClient(
         ProviderType.KEYLESS -> ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx)).supportsVision
         ProviderType.PHONE_LOCAL -> false
         ProviderType.OLLAMA -> KeylessModels.supportsVision(Prefs.getModel(ctx))
+        ProviderType.CUSTOM -> true
     }
 
     /**
@@ -287,46 +343,61 @@ class AiClient(
         throw lastErr ?: RuntimeException("All providers failed")
     }
 
-    fun chat(ctx: Context, message: String): Pair<String, Long> = when (Prefs.getProvider(ctx)) {
-        ProviderType.KILO -> {
-            val primary = ProviderCatalog.findKilo(Prefs.getKiloModel(ctx))
-            val key = Prefs.getKiloKey(ctx).ifBlank { null }
-            val chain = if (key != null) listOf(primary) else ProviderCatalog.failoverChain(primary, requireVision = false)
-            val (res, used) = executeWithFailover(
-                chain,
-                hasApiKeyFor = { p -> key != null && p.endpoint == ProviderCatalog.KILO_BASE }
-            ) { p ->
-                val k = if (p.endpoint == ProviderCatalog.KILO_BASE) key else p.apiKeyPlaceholder
-                openAiChat(
-                    p.endpoint, k, p.id,
-                    "You are SkyDroid, an ultra-concise Android AI assistant. NO thinking. Answer directly in 1-3 short sentences.",
-                    message, null, 180, temp = 0.2, disableThinking = true
-                )
+    fun chat(ctx: Context, message: String): Pair<String, Long> {
+        val selected = Prefs.getProvider(ctx)
+        val hasCustomKey = Prefs.getCustomKey(ctx).isNotBlank()
+        val kiloKey = Prefs.getKiloKey(ctx).ifBlank { null }
+        val decision = if (Prefs.isSmartRouterEnabled(ctx) && (selected == ProviderType.KEYLESS || selected == ProviderType.KILO)) {
+            SmartRouter.choose(
+                ctx = ctx,
+                requireVision = false,
+                hasCustomKey = hasCustomKey,
+                hasKiloKey = kiloKey != null,
+                hasDownloadedPhone = hasPhoneModelDownloaded(ctx),
+                hasVps = Prefs.getVpsUrl(ctx).isNotEmpty()
+            )
+        } else null
+
+        val effectiveProvider = decision?.provider ?: selected
+        val chatSys = "You are SkyDroid, an ultra-concise Android AI assistant. NO thinking. Answer directly in 1-3 short sentences."
+
+        return when (effectiveProvider) {
+            ProviderType.CUSTOM -> {
+                val (reply, dt, model) = runCustomChat(ctx, chatSys, message, null, 180, temp = 0.2)
+                val tag = if (selected == ProviderType.CUSTOM) reply else "$reply\n\n[via Custom · ${model.substringAfterLast('/')}]"
+                tag to dt
             }
-            val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
-            tag to res.second
-        }
-        ProviderType.KEYLESS -> {
-            val primary = ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx))
-            val chain = ProviderCatalog.failoverChain(primary, requireVision = false)
-            val (res, used) = executeWithFailover(chain) { p ->
-                openAiChat(
-                    p.endpoint, p.apiKeyPlaceholder, p.id,
-                    "You are SkyDroid, an ultra-concise Android AI assistant. NO thinking. Answer directly in 1-3 short sentences.",
-                    message, null, 180, temp = 0.2, disableThinking = true
-                )
+            ProviderType.KILO -> {
+                val primary = ProviderCatalog.findKilo(decision?.modelId ?: Prefs.getKiloModel(ctx))
+                val chain = if (kiloKey != null) listOf(primary) else ProviderCatalog.failoverChain(primary, requireVision = false)
+                val (res, used) = executeWithFailover(
+                    chain,
+                    hasApiKeyFor = { p -> kiloKey != null && p.endpoint == ProviderCatalog.KILO_BASE }
+                ) { p ->
+                    val k = if (p.endpoint == ProviderCatalog.KILO_BASE) kiloKey else p.apiKeyPlaceholder
+                    openAiChat(p.endpoint, k, p.id, chatSys, message, null, 180, temp = 0.2, disableThinking = true)
+                }
+                val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
+                tag to res.second
             }
-            val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
-            tag to res.second
-        }
-        ProviderType.PHONE_LOCAL -> {
-            val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
-            LocalPhoneEngine.generate(ctx, preset, "Answer briefly: $message", deterministic = false)
-        }
-        ProviderType.OLLAMA -> {
-            val url = Prefs.getVpsUrl(ctx)
-            if (url.isEmpty()) throw RuntimeException("Set your VPS URL in Models → Ollama VPS or switch to Keyless Cloud.")
-            ollama.chat(url, Prefs.getModel(ctx), Prefs.getThreads(ctx), message)
+            ProviderType.KEYLESS -> {
+                val primary = ProviderCatalog.findKeyless(decision?.modelId ?: Prefs.getKeylessModel(ctx))
+                val chain = ProviderCatalog.failoverChain(primary, requireVision = false)
+                val (res, used) = executeWithFailover(chain) { p ->
+                    openAiChat(p.endpoint, p.apiKeyPlaceholder, p.id, chatSys, message, null, 180, temp = 0.2, disableThinking = true)
+                }
+                val tag = if (used.id == primary.id) res.first else "${res.first}\n\n[via ${used.label}]"
+                tag to res.second
+            }
+            ProviderType.PHONE_LOCAL -> {
+                val preset = ProviderCatalog.findPhoneModel(Prefs.getPhoneModel(ctx))
+                LocalPhoneEngine.generate(ctx, preset, "Answer briefly: $message", deterministic = false)
+            }
+            ProviderType.OLLAMA -> {
+                val url = Prefs.getVpsUrl(ctx)
+                if (url.isEmpty()) throw RuntimeException("Set your VPS URL in Models → Ollama VPS or switch to Keyless Cloud.")
+                ollama.chat(url, Prefs.getModel(ctx), Prefs.getThreads(ctx), message)
+            }
         }
     }
 
@@ -343,7 +414,22 @@ class AiClient(
         deviceContext: String = "",
         boxTable: String = ""
     ): ActionBatch {
-        val provider = Prefs.getProvider(ctx)
+        val selected = Prefs.getProvider(ctx)
+        val requireVision = jpegBytes != null && jpegBytes.isNotEmpty()
+        val hasCustomKey = Prefs.getCustomKey(ctx).isNotBlank()
+        val kiloKey = Prefs.getKiloKey(ctx).ifBlank { null }
+        val decision = if (Prefs.isSmartRouterEnabled(ctx) && (selected == ProviderType.KEYLESS || selected == ProviderType.KILO)) {
+            SmartRouter.choose(
+                ctx = ctx,
+                requireVision = requireVision,
+                hasCustomKey = hasCustomKey,
+                hasKiloKey = kiloKey != null,
+                hasDownloadedPhone = hasPhoneModelDownloaded(ctx),
+                hasVps = Prefs.getVpsUrl(ctx).isNotEmpty()
+            )
+        } else null
+
+        val provider = decision?.provider ?: selected
         if (provider == ProviderType.OLLAMA) {
             val url = Prefs.getVpsUrl(ctx)
             if (url.isEmpty()) throw RuntimeException("No VPS URL configured.")
@@ -388,14 +474,19 @@ class AiClient(
             if (extraNote.isNotBlank()) append("\nHINT: ").append(extraNote)
         }
 
-        val requireVision = jpegBytes != null && jpegBytes.isNotEmpty()
-        val kiloKey = if (provider == ProviderType.KILO) Prefs.getKiloKey(ctx).ifBlank { null } else null
-        val primary = if (provider == ProviderType.KILO) {
-            ProviderCatalog.findKilo(Prefs.getKiloModel(ctx))
-        } else {
-            ProviderCatalog.findKeyless(Prefs.getKeylessModel(ctx))
+        if (provider == ProviderType.CUSTOM) {
+            val (raw, dt, model) = runCustomChat(ctx, sys, user, jpegBytes, maxTokens = 450, temp = 0.0)
+            val parsed = ollama.parseActions(raw)
+            return ActionBatch(parsed, raw.take(140), dt, "Custom · ${model.substringAfterLast('/')}")
         }
-        val chain = if (kiloKey != null) {
+
+        val activeKiloKey = if (provider == ProviderType.KILO) kiloKey else null
+        val primary = if (provider == ProviderType.KILO) {
+            ProviderCatalog.findKilo(decision?.modelId ?: Prefs.getKiloModel(ctx))
+        } else {
+            ProviderCatalog.findKeyless(decision?.modelId ?: Prefs.getKeylessModel(ctx))
+        }
+        val chain = if (activeKiloKey != null) {
             listOf(primary)
         } else {
             ProviderCatalog.failoverChain(primary, requireVision)
@@ -404,9 +495,9 @@ class AiClient(
         val (batch, _) = executeWithFailover(
             chain,
             maxAttempts = 6,
-            hasApiKeyFor = { p -> kiloKey != null && p.endpoint == ProviderCatalog.KILO_BASE }
+            hasApiKeyFor = { p -> activeKiloKey != null && p.endpoint == ProviderCatalog.KILO_BASE }
         ) { p ->
-            val key = if (p.endpoint == ProviderCatalog.KILO_BASE) kiloKey else p.apiKeyPlaceholder
+            val key = if (p.endpoint == ProviderCatalog.KILO_BASE) activeKiloKey else p.apiKeyPlaceholder
             val img = if (p.supportsVision) jpegBytes else null
             val (raw, dt) = openAiChat(
                 p.endpoint, key, p.id, sys, user, img,
@@ -498,7 +589,7 @@ class AiClient(
         val rb = Request.Builder()
             .url(endpoint)
             .header("Content-Type", "application/json")
-            .header("User-Agent", "SkyDroid/3.4")
+            .header("User-Agent", "SkyDroid/3.5")
             .post(payload.toString().toRequestBody(jsonMedia))
         if (!bearerKey.isNullOrBlank()) {
             rb.header("Authorization", "Bearer $bearerKey")

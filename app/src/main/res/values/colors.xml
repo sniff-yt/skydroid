@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Matte OLED Charcoal + Single Crisp Blue Accent (zero pastel rainbow) -->
-    <color name="md_surface">#0B0C0F</color>
-    <color name="md_surface_container_low">#131519</color>
-    <color name="md_surface_container">#1A1D23</color>
-    <color name="md_surface_container_high">#23272F</color>
-    <color name="md_surface_container_highest">#2D323C</color>
-    <color name="md_outline_variant">#2F3440</color>
+    <!-- Material 3 Expressive Matte OLED Obsidian + Cobalt/Emerald/Indigo Accents -->
+    <color name="md_surface">#090B0E</color>
+    <color name="md_surface_container_low">#111419</color>
+    <color name="md_surface_container">#181C23</color>
+    <color name="md_surface_container_high">#212630</color>
+    <color name="md_surface_container_highest">#2C3340</color>
+    <color name="md_outline_variant">#313949</color>
 
     <color name="md_primary">#4E8DF5</color>
     <color name="md_on_primary">#FFFFFF</color>
-    <color name="md_primary_container">#1A2C47</color>
-    <color name="md_on_primary_container">#D6E5FF</color>
+    <color name="md_primary_container">#182B48</color>
+    <color name="md_on_primary_container">#DCE9FF</color>
 
     <color name="md_secondary">#34C77B</color>
-    <color name="md_on_secondary">#062515</color>
-    <color name="md_secondary_container">#132E20</color>
-    <color name="md_on_secondary_container">#B9F2D3</color>
+    <color name="md_on_secondary">#052414</color>
+    <color name="md_secondary_container">#102C1E</color>
+    <color name="md_on_secondary_container">#BFF4D7</color>
 
     <color name="md_tertiary">#8E82FF</color>
     <color name="md_on_tertiary">#FFFFFF</color>
-    <color name="md_tertiary_container">#252147</color>
-    <color name="md_on_tertiary_container">#DED9FF</color>
+    <color name="md_tertiary_container">#231E49</color>
+    <color name="md_on_tertiary_container">#E3DEFF</color>
 
     <color name="md_warning">#F5B942</color>
     <color name="md_warning_container">#332710</color>
@@ -29,6 +29,6 @@
     <color name="md_on_error">#FFFFFF</color>
     <color name="md_error_container">#3A191A</color>
 
-    <color name="md_on_surface">#F3F4F6</color>
-    <color name="md_on_surface_variant">#8F96A3</color>
+    <color name="md_on_surface">#F4F6FA</color>
+    <color name="md_on_surface_variant">#949CAB</color>
 </resources>

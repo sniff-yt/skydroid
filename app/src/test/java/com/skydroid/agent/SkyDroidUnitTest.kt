@@ -448,4 +448,125 @@ class SkyDroidUnitTest {
             AiClient.clearCooldowns()
         }
     }
+
+    @Test
+    fun frameDiffVerifier_detectsIdenticalAndChangedFramesAndEmptySafe() {
+        FrameDiffVerifier.reset()
+        try {
+            assertEquals(0f, FrameDiffVerifier.computeMad(IntArray(0), IntArray(0)), 0.001f)
+            assertFalse(FrameDiffVerifier.didScreenChange(IntArray(0), IntArray(0)))
+
+            val a = IntArray(16) { 0xFF102030.toInt() }
+            val aSame = a.copyOf()
+            val aTinyNoise = IntArray(16) { 0xFF112131.toInt() } // diff = 1 per channel
+            val bBright = IntArray(16) { 0xFFE0E0E0.toInt() }
+
+            assertEquals(0f, FrameDiffVerifier.computeMad(a, aSame), 0.001f)
+            assertFalse(FrameDiffVerifier.didScreenChange(a, aSame))
+            assertEquals(1f, FrameDiffVerifier.computeMad(a, aTinyNoise), 0.01f)
+            assertFalse(FrameDiffVerifier.didScreenChange(a, aTinyNoise))
+            assertTrue(FrameDiffVerifier.computeMad(a, bBright) > 150f)
+            assertTrue(FrameDiffVerifier.didScreenChange(a, bBright))
+
+            val noChg = FrameDiffVerifier.compareAndRecord(a, aSame)
+            assertFalse(noChg.changed)
+            assertEquals("NO_CHG", noChg.badge)
+            assertTrue(noChg.note.startsWith("NO_CHANGE"))
+            assertEquals(1, FrameDiffVerifier.noChangeStreak)
+
+            val chg = FrameDiffVerifier.compareAndRecord(a, bBright)
+            assertTrue(chg.changed)
+            assertEquals("OK", chg.badge)
+            assertTrue(chg.note.startsWith("CHANGED"))
+            assertEquals(0, FrameDiffVerifier.noChangeStreak)
+
+            FrameDiffVerifier.reset()
+            assertNull(FrameDiffVerifier.recordFrame(a))
+            val second = FrameDiffVerifier.recordFrame(aSame)
+            assertFalse(second!!.changed)
+            assertEquals("NO_CHG", second.badge)
+        } finally {
+            FrameDiffVerifier.reset()
+        }
+    }
+
+    @Test
+    fun macroRecorder_roundTripsJsonAndFormatsPromptSummary() {
+        val macro = SavedMacro(
+            name = "Obby Skip",
+            gameId = "roblox",
+            steps = listOf(
+                MacroStep("tap", 500f, 720f, 500f, 720f, holdMs = 95L, delayAfterMs = 150L),
+                MacroStep("swipe", 170f, 760f, 170f, 600f, holdMs = 240L, delayAfterMs = 120L)
+            )
+        )
+        val json = MacroRecorder.toJson(macro)
+        val decoded = MacroRecorder.fromJson(json)
+        assertEquals("Obby Skip", decoded!!.name)
+        assertEquals("roblox", decoded.gameId)
+        assertEquals(2, decoded.steps.size)
+        assertEquals("tap", decoded.steps[0].action)
+        assertEquals(95L, decoded.steps[0].holdMs)
+        assertEquals("swipe", decoded.steps[1].action)
+        assertEquals(600f, decoded.steps[1].y2, 0.01f)
+
+        val listDecoded = MacroRecorder.listFromJson(MacroRecorder.listToJson(listOf(macro)))
+        assertEquals(1, listDecoded.size)
+        assertEquals("Obby Skip", listDecoded[0].name)
+
+        // Clamps out-of-range coordinates and rejects corrupt input
+        val clamped = MacroRecorder.fromJson(
+            MacroRecorder.toJson(SavedMacro("Clamp", "test", listOf(MacroStep("tap", -20f, 1500f, holdMs = 5L))))
+        )!!
+        assertEquals(0f, clamped.steps[0].x, 0.01f)
+        assertEquals(1000f, clamped.steps[0].y, 0.01f)
+        assertEquals(30L, clamped.steps[0].holdMs)
+        assertNull(MacroRecorder.fromJson(""))
+        assertNull(MacroRecorder.fromJson("not-json"))
+
+        val prompt = MacroRecorder.formatForPrompt(macro)
+        assertTrue(prompt.contains("Obby Skip"))
+        assertTrue(prompt.contains("[roblox]"))
+        assertTrue(prompt.contains("tap(500,720,95ms)"))
+        assertTrue(prompt.contains("swipe(170,760->170,600,240ms)"))
+
+        val longMacro = SavedMacro("Long", "roblox", List(15) { MacroStep("tap", 100f, 100f) })
+        assertTrue(MacroRecorder.formatForPrompt(longMacro).contains("...(+3)"))
+
+        MacroRecorder.startRecording("Temp", "roblox")
+        assertTrue(MacroRecorder.isRecording())
+        MacroRecorder.recordStep(MacroStep("tap", 250f, 500f))
+        assertEquals(1, MacroRecorder.activeStepCount())
+        MacroRecorder.cancelRecording()
+        assertFalse(MacroRecorder.isRecording())
+        assertEquals(0, MacroRecorder.activeStepCount())
+    }
+
+    @Test
+    fun gameWebGuide_sanitizeStripsHtmlCollapsesWhitespaceAndTruncates() {
+        val clean = GameWebGuide.sanitize("<b>Doors</b>  <a href=\"https://x\">Guide</a>:\n\tRun\t  fast!")
+        assertEquals("Doors Guide : Run fast!", clean)
+        assertEquals("", GameWebGuide.sanitize("   <div>  </div>   "))
+
+        val longText = "a".repeat(50)
+        val truncated = GameWebGuide.sanitize(longText, maxChars = 20)
+        assertEquals(20, truncated.length)
+        assertTrue(truncated.endsWith("…"))
+    }
+
+    @Test
+    fun robloxMenuPlayLabel_matchesPlayJoinStartOnly() {
+        assertTrue(SkyDroidAccessibilityService.isMenuPlayLabel("Play"))
+        assertTrue(SkyDroidAccessibilityService.isMenuPlayLabel("  PLAY  "))
+        assertTrue(SkyDroidAccessibilityService.isMenuPlayLabel("join"))
+        assertTrue(SkyDroidAccessibilityService.isMenuPlayLabel("START"))
+        assertTrue(SkyDroidAccessibilityService.isMenuPlayLabel("\tStart\n"))
+
+        assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel(null))
+        assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel(""))
+        assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel("Play Store"))
+        assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel("Player"))
+        assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel("How to play"))
+        assertFalse(SkyDroidAccessibilityService.isMenuPlayLabel("Settings"))
+    }
 }

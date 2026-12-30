@@ -4,7 +4,8 @@ enum class ProviderType(val label: String) {
     KILO("Kilo API"),
     KEYLESS("Keyless Cloud"),
     PHONE_LOCAL("Phone Local AI"),
-    OLLAMA("Ollama VPS");
+    OLLAMA("Ollama VPS"),
+    CUSTOM("Custom API");
 
     companion object {
         fun fromName(name: String?): ProviderType =

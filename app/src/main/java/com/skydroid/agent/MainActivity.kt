@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chipRunMode: TextView
     private lateinit var chipQuickTest: TextView
     private lateinit var chipTerminal: TextView
+    private lateinit var chipGuide: TextView
     private lateinit var chipClear: TextView
     private lateinit var etChatInput: EditText
     private lateinit var btnChatSend: MaterialButton
@@ -96,13 +97,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAutoConfig: MaterialButton
     private lateinit var btnPullModel: MaterialButton
 
-    // Setup views
+    private lateinit var badgeCustom: TextView
+    private lateinit var etCustomUrl: EditText
+    private lateinit var etCustomModel: EditText
+    private lateinit var etCustomKey: EditText
+    private lateinit var btnUseCustom: MaterialButton
+    private lateinit var btnTestCustom: MaterialButton
+
+    // Setup views (AI Keyboard is now always AI-only & automatic — zero toggle!)
     private lateinit var tvAccessStatus: TextView
     private lateinit var btnEnableAccess: MaterialButton
-    private lateinit var tvImeStatus: TextView
-    private lateinit var btnEnableIme: MaterialButton
     private lateinit var swShowCursor: MaterialSwitch
     private lateinit var swBuddyTouch: MaterialSwitch
+    private lateinit var swSmartRouter: MaterialSwitch
+    private lateinit var swReflexMode: MaterialSwitch
+    private lateinit var swFineGrid: MaterialSwitch
+    private lateinit var tvMacroStatus: TextView
+    private lateinit var btnRecordDemo: MaterialButton
+    private lateinit var btnMacros: MaterialButton
     private lateinit var tvGameHint: TextView
     private lateinit var spGameProfile: Spinner
     private lateinit var btnModeApp: TextView
@@ -136,6 +148,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
+        ChatStore.init(this)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -193,6 +206,7 @@ class MainActivity : AppCompatActivity() {
         chipRunMode = findViewById(R.id.chipRunMode)
         chipQuickTest = findViewById(R.id.chipQuickTest)
         chipTerminal = findViewById(R.id.chipTerminal)
+        chipGuide = findViewById(R.id.chipGuide)
         chipClear = findViewById(R.id.chipClear)
         etChatInput = findViewById(R.id.etChatInput)
         btnChatSend = findViewById(R.id.btnChatSend)
@@ -226,12 +240,23 @@ class MainActivity : AppCompatActivity() {
         btnAutoConfig = findViewById(R.id.btnAutoConfig)
         btnPullModel = findViewById(R.id.btnPullModel)
 
+        badgeCustom = findViewById(R.id.badgeCustom)
+        etCustomUrl = findViewById(R.id.etCustomUrl)
+        etCustomModel = findViewById(R.id.etCustomModel)
+        etCustomKey = findViewById(R.id.etCustomKey)
+        btnUseCustom = findViewById(R.id.btnUseCustom)
+        btnTestCustom = findViewById(R.id.btnTestCustom)
+
         tvAccessStatus = findViewById(R.id.tvAccessStatus)
         btnEnableAccess = findViewById(R.id.btnEnableAccess)
-        tvImeStatus = findViewById(R.id.tvImeStatus)
-        btnEnableIme = findViewById(R.id.btnEnableIme)
         swShowCursor = findViewById(R.id.swShowCursor)
         swBuddyTouch = findViewById(R.id.swBuddyTouch)
+        swSmartRouter = findViewById(R.id.swSmartRouter)
+        swReflexMode = findViewById(R.id.swReflexMode)
+        swFineGrid = findViewById(R.id.swFineGrid)
+        tvMacroStatus = findViewById(R.id.tvMacroStatus)
+        btnRecordDemo = findViewById(R.id.btnRecordDemo)
+        btnMacros = findViewById(R.id.btnMacros)
         tvGameHint = findViewById(R.id.tvGameHint)
         spGameProfile = findViewById(R.id.spGameProfile)
         btnModeApp = findViewById(R.id.btnModeApp)
@@ -246,10 +271,10 @@ class MainActivity : AppCompatActivity() {
     private fun attachResponsiveTouch() {
         listOf(
             btnToggleIsland, btnTabChat, btnTabModels, btnTabSetup,
-            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipTerminal, chipClear, btnChatSend,
+            chipTestAi, chipDemoSettings, chipRunMode, chipQuickTest, chipTerminal, chipGuide, chipClear, btnChatSend,
             btnUseKeyless, btnTestKeyless, btnUseKilo, btnTestKilo,
-            btnPhoneAction, btnPhoneDelete, btnAutoConfig, btnPullModel,
-            btnEnableAccess, btnEnableIme, btnModeApp, btnModeGame
+            btnPhoneAction, btnPhoneDelete, btnAutoConfig, btnPullModel, btnUseCustom, btnTestCustom,
+            btnEnableAccess, btnRecordDemo, btnMacros, btnModeApp, btnModeGame
         ).forEach { TouchFeedback.attach(it, 0.94f) }
     }
 
@@ -302,6 +327,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         chipTerminal.setOnClickListener { openTerminalDialog() }
+        chipGuide.setOnClickListener { openWebGuideDialog() }
         chipClear.setOnClickListener { ChatStore.clear() }
         btnChatSend.setOnClickListener { submitChatBar() }
         etChatInput.setOnEditorActionListener { _, actionId, _ ->
@@ -457,6 +483,29 @@ class MainActivity : AppCompatActivity() {
             Prefs.setProvider(this, ProviderType.OLLAMA)
             runAutoConfigure(autoPull = true, exactPreferred = true)
         }
+
+        // 5) Custom OpenAI-compatible API (Gemini free tier / OpenRouter / Groq / any key)
+        etCustomUrl.setText(Prefs.getCustomUrl(this))
+        etCustomModel.setText(Prefs.getCustomModel(this))
+        etCustomKey.setText(Prefs.getCustomKey(this))
+        val saveCustom = {
+            Prefs.setCustomUrl(this, etCustomUrl.text?.toString().orEmpty())
+            Prefs.setCustomModel(this, etCustomModel.text?.toString().orEmpty())
+            Prefs.setCustomKey(this, etCustomKey.text?.toString().orEmpty())
+        }
+        btnUseCustom.setOnClickListener {
+            saveCustom()
+            Prefs.setProvider(this, ProviderType.CUSTOM)
+            ChatStore.add(ChatRole.SYSTEM, "Switched to Custom API · ${Prefs.getCustomModel(this)}")
+            refreshUI()
+        }
+        btnTestCustom.setOnClickListener {
+            saveCustom()
+            Prefs.setProvider(this, ProviderType.CUSTOM)
+            refreshUI()
+            selectTab(0)
+            sendChatPrompt("Reply ONLY: OK")
+        }
     }
 
     private fun setupSettings() {
@@ -487,15 +536,56 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        // Real OS AI Keyboard (InputMethodService)
-        btnEnableIme.setOnClickListener {
-            if (isSkyDroidImeEnabled()) {
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-                imm.showInputMethodPicker()
-            } else {
-                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-            }
+        // Smart Auto-Router, Reflex Mode, and Fine 48-box Grid
+        swSmartRouter.isChecked = Prefs.isSmartRouterEnabled(this)
+        swSmartRouter.setOnCheckedChangeListener { _, checked ->
+            Prefs.setSmartRouterEnabled(this, checked)
         }
+        swReflexMode.isChecked = Prefs.isReflexModeEnabled(this)
+        swReflexMode.setOnCheckedChangeListener { _, checked ->
+            Prefs.setReflexModeEnabled(this, checked)
+        }
+        swFineGrid.isChecked = Prefs.isFineGridEnabled(this)
+        swFineGrid.setOnCheckedChangeListener { _, checked ->
+            Prefs.setFineGridEnabled(this, checked)
+        }
+
+        // Demo & Macro Learner (e.g., record Roblox demo -> AI learns & replays at 0ms!)
+        btnRecordDemo.setOnClickListener {
+            val svc = SkyDroidAccessibilityService.instance
+            if (svc == null) {
+                Toast.makeText(this, "Turn on Accessibility first to record a demo", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val nameEt = EditText(this).apply {
+                hint = "Demo name (e.g. Roblox Play)"
+                setText("Roblox Demo")
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface))
+                setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface_variant))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input_round)
+            }
+            val wrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(12), dp(20), dp(4))
+                addView(nameEt)
+            }
+            val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Record Game Demo")
+                .setMessage("Tap the exact buttons you want Buddy to learn (e.g. Roblox Play → Jump). Tap Done on the pad when finished.")
+                .setView(wrap)
+                .setPositiveButton("Start") { _, _ ->
+                    val name = nameEt.text?.toString()?.trim().orEmpty().ifEmpty { "Demo" }
+                    svc.startDemoRecording(name)
+                    moveTaskToBack(true)
+                }
+                .setNegativeButton("Cancel", null)
+                .create()
+            dlg.show()
+            dlg.window?.setBackgroundDrawable(dialogBg())
+        }
+
+        btnMacros.setOnClickListener { openMacrosDialog() }
 
         // Visible M3 Expressive mouse cursor toggle (or AI-only)
         swShowCursor.isChecked = Prefs.showAiCursor(this)
@@ -666,11 +756,128 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun isSkyDroidImeEnabled(): Boolean {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-        return runCatching {
-            imm.enabledInputMethodList.any { it.packageName == packageName }
-        }.getOrDefault(false)
+    private fun dialogBg(): GradientDrawable = GradientDrawable().apply {
+        setColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface_container))
+        cornerRadius = dp(26).toFloat()
+        setStroke(1, ContextCompat.getColor(this@MainActivity, R.color.md_outline_variant))
+    }
+
+    private fun openWebGuideDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(10))
+        }
+        val outTv = TextView(this).apply {
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.md_surface))
+                cornerRadius = dp(18).toFloat()
+                setStroke(1, ContextCompat.getColor(this@MainActivity, R.color.md_outline_variant))
+            }
+            text = "Look up controls or walkthroughs for any game so Buddy learns how to play it!"
+        }
+        val qEt = EditText(this).apply {
+            hint = "Roblox Doors | Poppy Playtime Ch 5 | Minecraft"
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface_variant))
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_surface))
+            textSize = 13f
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input_round)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val search: (String) -> Unit = { q ->
+            val clean = q.trim()
+            if (clean.isNotEmpty()) {
+                outTv.text = "Searching '$clean'…"
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { GameWebGuide.lookup(clean) }
+                    outTv.text = "$clean\n\n$res"
+                }
+            }
+        }
+        qEt.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                search(qEt.text?.toString().orEmpty()); true
+            } else false
+        }
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        for (preset in listOf("Roblox", "Poppy Playtime 5", "Minecraft")) {
+            val pill = TextView(this).apply {
+                text = preset
+                textSize = 11.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.md_on_tertiary_container))
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = pillDrawable(ContextCompat.getColor(this@MainActivity, R.color.md_tertiary_container))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                TouchFeedback.attach(this, 0.92f)
+                setOnClickListener { qEt.setText(preset); search(preset) }
+            }
+            chipRow.addView(pill)
+        }
+        box.addView(outTv)
+        box.addView(chipRow)
+        box.addView(qEt)
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("AI Game Guide Browser")
+            .setView(box)
+            .setPositiveButton("Search", null)
+            .setNeutralButton("Send to Chat") { _, _ ->
+                ChatStore.add(ChatRole.AI, outTv.text.toString().take(500), tag = "Browse")
+            }
+            .setNegativeButton("Close", null)
+            .create()
+        dlg.show()
+        dlg.window?.setBackgroundDrawable(dialogBg())
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            search(qEt.text?.toString().orEmpty())
+        }
+    }
+
+    private fun openMacrosDialog() {
+        val macros = MacroRecorder.listMacros(this)
+        if (macros.isEmpty()) {
+            val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Saved Demos")
+                .setMessage("No demos recorded yet. Tap Record to demonstrate Roblox Play or any tricky level.")
+                .setPositiveButton("OK", null)
+                .create()
+            dlg.show()
+            dlg.window?.setBackgroundDrawable(dialogBg())
+            return
+        }
+        val labels = macros.map { "${it.name} (${it.steps.size} steps)" }.toTypedArray()
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Saved Demos (Tap to Replay)")
+            .setItems(labels) { _, which ->
+                val chosen = macros[which]
+                val svc = SkyDroidAccessibilityService.instance
+                if (svc == null) {
+                    Toast.makeText(this, "Turn on Accessibility first", Toast.LENGTH_SHORT).show()
+                } else {
+                    svc.playMacro(chosen.name)
+                    moveTaskToBack(true)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .create()
+        dlg.show()
+        dlg.window?.setBackgroundDrawable(dialogBg())
     }
 
     private fun updateGameHintText() {
@@ -816,9 +1023,10 @@ class MainActivity : AppCompatActivity() {
         badgeKilo.visibility = if (provider == ProviderType.KILO) View.VISIBLE else View.GONE
         badgePhone.visibility = if (provider == ProviderType.PHONE_LOCAL) View.VISIBLE else View.GONE
         badgeOllama.visibility = if (provider == ProviderType.OLLAMA) View.VISIBLE else View.GONE
+        badgeCustom.visibility = if (provider == ProviderType.CUSTOM) View.VISIBLE else View.GONE
 
         tvActiveProviderPill.text = "Active: $activeLabel"
-        tvEmptyProvider.text = "$activeLabel\nSwitch anytime in Models."
+        tvEmptyProvider.text = "$activeLabel\nAI-only keyboard & boxes active automatically."
         refreshPhoneCard()
 
         if (accessOn) {
@@ -831,29 +1039,23 @@ class MainActivity : AppCompatActivity() {
             btnEnableAccess.text = "Open"
         }
 
-        val imeSelected = SkyDroidImeService.isSelected()
-        val imeEnabled = isSkyDroidImeEnabled()
-        when {
-            imeSelected -> {
-                tvImeStatus.text = "Active · real OS KeyEvents ready"
-                tvImeStatus.setTextColor(ok)
-                btnEnableIme.text = "Switch"
-            }
-            imeEnabled -> {
-                tvImeStatus.text = "Enabled · tap Pick to activate for games"
-                tvImeStatus.setTextColor(primary)
-                btnEnableIme.text = "Pick"
-            }
-            else -> {
-                tvImeStatus.text = "Off · enables real WASD & Enter KeyEvents"
-                tvImeStatus.setTextColor(muted)
-                btnEnableIme.text = "Enable"
-            }
-        }
         val wantCursor = Prefs.showAiCursor(this)
         if (swShowCursor.isChecked != wantCursor) swShowCursor.isChecked = wantCursor
         val wantBuddyTouch = Prefs.buddyInteractiveTouch(this)
         if (swBuddyTouch.isChecked != wantBuddyTouch) swBuddyTouch.isChecked = wantBuddyTouch
+        val wantRouter = Prefs.isSmartRouterEnabled(this)
+        if (swSmartRouter.isChecked != wantRouter) swSmartRouter.isChecked = wantRouter
+        val wantReflex = Prefs.isReflexModeEnabled(this)
+        if (swReflexMode.isChecked != wantReflex) swReflexMode.isChecked = wantReflex
+        val wantFine = Prefs.isFineGridEnabled(this)
+        if (swFineGrid.isChecked != wantFine) swFineGrid.isChecked = wantFine
+
+        val macroCount = runCatching { MacroRecorder.listMacros(this).size }.getOrDefault(0)
+        tvMacroStatus.text = if (macroCount == 0) {
+            "Record a Roblox demo so Buddy learns & replays"
+        } else {
+            "$macroCount saved demo(s) · tap Saved to replay at 0ms"
+        }
         updateGameHintText()
 
         statusDotHeader.background = pillDrawable(if (accessOn) ok else primary)

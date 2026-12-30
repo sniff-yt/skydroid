@@ -25,7 +25,9 @@ data class AgentAction(
     val note: String = "",
     val box: Int = -1,
     val fromBox: Int = -1,
-    val toBox: Int = -1
+    val toBox: Int = -1,
+    val subBox: Int = -1,
+    val macro: String = ""
 )
 
 data class AutoConfigResult(
@@ -393,14 +395,25 @@ NO thinking. Never output done. Output ONE JSON action:
         }
         val rawName = str("action", str("cmd", "")).lowercase().trim()
         val boxNum = num("box", num("id", -1f)).toInt()
+        val rawSub = num("sub_box", num("subBox", -1f)).toInt()
+        val subB = if (rawSub > 0) rawSub.coerceIn(1, 9) else -1
         val fromB = num("from_box", num("fromBox", -1f)).toInt()
         val toB = num("to_box", num("toBox", -1f)).toInt()
+        val macroName = str("macro", "")
+        val queryVal = str("query", "")
         val inferred = when {
             rawName.isNotEmpty() -> if (rawName == "box" && boxNum > 0) "tap" else rawName
             boxNum > 0 -> "tap"
             fromB > 0 && toB > 0 -> "swipe"
+            macroName.isNotEmpty() -> "macro"
+            queryVal.isNotEmpty() -> "browse"
             m.containsKey("x") && m.containsKey("y") -> "tap"
             else -> "wait"
+        }
+        val textVal = if (inferred == "browse" && queryVal.isNotEmpty()) {
+            queryVal
+        } else {
+            str("text", str("query", str("value", str("cmd", ""))))
         }
         return AgentAction(
             action = inferred,
@@ -408,7 +421,7 @@ NO thinking. Never output done. Output ONE JSON action:
             y = num("y", 500f).coerceIn(0f, 1000f),
             x2 = num("x2", 500f).coerceIn(0f, 1000f),
             y2 = num("y2", 250f).coerceIn(0f, 1000f),
-            text = str("text", str("value", str("cmd", ""))),
+            text = textVal,
             key = str("key", ""),
             app = str("app", str("name", "")),
             ms = num("ms", 350f).toLong().coerceIn(40L, 5000L),
@@ -416,7 +429,9 @@ NO thinking. Never output done. Output ONE JSON action:
             note = str("note", ""),
             box = boxNum,
             fromBox = fromB,
-            toBox = toB
+            toBox = toB,
+            subBox = subB,
+            macro = macroName
         )
     }
 
@@ -427,9 +442,15 @@ NO thinking. Never output done. Output ONE JSON action:
         if (cmd.isNotEmpty() && cmd != "null") return true
         val box = m["box"]?.toFloatOrNull() ?: m["id"]?.toFloatOrNull() ?: -1f
         if (box > 0f) return true
+        val subB = m["sub_box"]?.toFloatOrNull() ?: m["subBox"]?.toFloatOrNull() ?: -1f
+        if (subB > 0f) return true
         val fromB = m["from_box"]?.toFloatOrNull() ?: m["fromBox"]?.toFloatOrNull() ?: -1f
         val toB = m["to_box"]?.toFloatOrNull() ?: m["toBox"]?.toFloatOrNull() ?: -1f
         if (fromB > 0f && toB > 0f) return true
+        val macroName = m["macro"]?.trim().orEmpty()
+        if (macroName.isNotEmpty() && macroName != "null") return true
+        val queryVal = m["query"]?.trim().orEmpty()
+        if (queryVal.isNotEmpty() && queryVal != "null") return true
         if (m["x"]?.toFloatOrNull() != null && m["y"]?.toFloatOrNull() != null) return true
         return false
     }
@@ -437,16 +458,25 @@ NO thinking. Never output done. Output ONE JSON action:
     private fun objectToAction(o: JSONObject): AgentAction {
         val rawName = o.strOrDefault("action", o.strOrDefault("cmd", "wait")).lowercase().trim()
         val boxNum = o.numOrDefault("box", o.numOrDefault("id", -1f)).toInt()
+        val rawSub = o.numOrDefault("sub_box", o.numOrDefault("subBox", -1f)).toInt()
+        val subB = if (rawSub > 0) rawSub.coerceIn(1, 9) else -1
         val fromB = o.numOrDefault("from_box", o.numOrDefault("fromBox", -1f)).toInt()
         val toB = o.numOrDefault("to_box", o.numOrDefault("toBox", -1f)).toInt()
+        val macroName = o.strOrDefault("macro", "")
+        val queryVal = o.strOrDefault("query", "")
         val actName = if (rawName == "box" && boxNum > 0) "tap" else rawName
+        val textVal = if (actName == "browse" && queryVal.isNotEmpty()) {
+            queryVal
+        } else {
+            o.strOrDefault("text", o.strOrDefault("query", o.strOrDefault("value", o.strOrDefault("cmd", ""))))
+        }
         return AgentAction(
             action = actName,
             x = o.numOrDefault("x", 500f).coerceIn(0f, 1000f),
             y = o.numOrDefault("y", 500f).coerceIn(0f, 1000f),
             x2 = o.numOrDefault("x2", 500f).coerceIn(0f, 1000f),
             y2 = o.numOrDefault("y2", 250f).coerceIn(0f, 1000f),
-            text = o.strOrDefault("text", o.strOrDefault("value", o.strOrDefault("cmd", ""))),
+            text = textVal,
             key = o.strOrDefault("key", ""),
             app = o.strOrDefault("app", o.strOrDefault("name", "")),
             ms = o.numOrDefault("ms", 350f).toLong().coerceIn(40L, 5000L),
@@ -454,7 +484,9 @@ NO thinking. Never output done. Output ONE JSON action:
             note = o.strOrDefault("note", ""),
             box = boxNum,
             fromBox = fromB,
-            toBox = toB
+            toBox = toB,
+            subBox = subB,
+            macro = macroName
         )
     }
 
@@ -530,8 +562,8 @@ NO thinking. Never output done. Output ONE JSON action:
     }
 
     private val salvageKeys = setOf(
-        "action", "cmd", "box", "id", "from_box", "fromBox", "to_box", "toBox",
-        "x", "y", "x2", "y2", "text", "value", "key", "app", "name", "ms", "count", "note"
+        "action", "cmd", "box", "id", "sub_box", "subBox", "from_box", "fromBox", "to_box", "toBox",
+        "x", "y", "x2", "y2", "text", "query", "value", "key", "app", "name", "macro", "ms", "count", "note"
     )
 
     private val kvPairRegex = Regex(

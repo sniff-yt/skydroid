@@ -20,11 +20,19 @@ object Prefs {
     private const val KEY_SHOW_CURSOR = "show_ai_cursor"
     private const val KEY_BUDDY_TOUCH = "buddy_interactive_touch"
     private const val KEY_GAME_PROFILE = "game_profile_id"
+    private const val KEY_CUSTOM_URL = "custom_api_url"
+    private const val KEY_CUSTOM_KEY = "custom_api_key"
+    private const val KEY_CUSTOM_MODEL = "custom_api_model"
+    private const val KEY_SMART_ROUTER = "smart_router_enabled"
+    private const val KEY_REFLEX_MODE = "reflex_mode_enabled"
+    private const val KEY_FINE_GRID = "fine_grid_enabled"
 
     const val DEFAULT_MODEL = "qwen3-vl:2b-instruct-q4_K_M"
     const val DEFAULT_KILO_MODEL = "upstage/solar-mini-4-5-free"
     const val DEFAULT_KEYLESS_MODEL = "particle-ai/particle-1:free"
     const val DEFAULT_PHONE_MODEL = "qwen2.5-0.5b"
+    const val DEFAULT_CUSTOM_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    const val DEFAULT_CUSTOM_MODEL = "gemini-2.5-flash"
     const val DEFAULT_SPEED = "fast"
     const val DEFAULT_MAX_STEPS = 0 // 0 = Unlimited (∞)
     const val DEFAULT_THREADS = 2
@@ -135,6 +143,45 @@ object Prefs {
 
     fun setGameProfile(ctx: Context, id: String) {
         sp(ctx).edit().putString(KEY_GAME_PROFILE, id.trim().ifEmpty { DEFAULT_GAME_PROFILE }).apply()
+    }
+
+    fun getCustomUrl(ctx: Context): String =
+        sp(ctx).getString(KEY_CUSTOM_URL, DEFAULT_CUSTOM_URL)?.trim().orEmpty().ifEmpty { DEFAULT_CUSTOM_URL }
+
+    fun setCustomUrl(ctx: Context, url: String) {
+        sp(ctx).edit().putString(KEY_CUSTOM_URL, url.trim().ifEmpty { DEFAULT_CUSTOM_URL }).apply()
+    }
+
+    fun getCustomKey(ctx: Context): String =
+        sp(ctx).getString(KEY_CUSTOM_KEY, "")?.trim().orEmpty()
+
+    fun setCustomKey(ctx: Context, key: String) {
+        sp(ctx).edit().putString(KEY_CUSTOM_KEY, key.trim()).apply()
+    }
+
+    fun getCustomModel(ctx: Context): String =
+        sp(ctx).getString(KEY_CUSTOM_MODEL, DEFAULT_CUSTOM_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_CUSTOM_MODEL }
+
+    fun setCustomModel(ctx: Context, model: String) {
+        sp(ctx).edit().putString(KEY_CUSTOM_MODEL, model.trim().ifEmpty { DEFAULT_CUSTOM_MODEL }).apply()
+    }
+
+    fun isSmartRouterEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SMART_ROUTER, true)
+
+    fun setSmartRouterEnabled(ctx: Context, enabled: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_SMART_ROUTER, enabled).apply()
+    }
+
+    fun isReflexModeEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_REFLEX_MODE, false)
+
+    fun setReflexModeEnabled(ctx: Context, enabled: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_REFLEX_MODE, enabled).apply()
+    }
+
+    fun isFineGridEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_FINE_GRID, false)
+
+    fun setFineGridEnabled(ctx: Context, enabled: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_FINE_GRID, enabled).apply()
     }
 
     /** Crisp responsive settle delays. */

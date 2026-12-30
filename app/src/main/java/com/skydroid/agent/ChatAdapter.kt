@@ -78,14 +78,20 @@ class ChatAdapter : RecyclerView.Adapter<ChatAdapter.VH>() {
                     floatArrayOf(dp(22), dp(22), dp(22), dp(22), dp(22), dp(22), dp(8), dp(8)),
                     strokeColor = Color.argb(40, 255, 255, 255)
                 )
-                ChatRole.ACTION -> BubbleStyle(
-                    Gravity.START,
-                    ContextCompat.getColor(ctx, R.color.md_secondary_container),
-                    ContextCompat.getColor(ctx, R.color.md_on_secondary_container),
-                    ContextCompat.getColor(ctx, R.color.md_secondary),
-                    floatArrayOf(dp(18), dp(18), dp(18), dp(18), dp(18), dp(18), dp(8), dp(8)),
-                    strokeColor = Color.argb(60, 52, 199, 123)
-                )
+                ChatRole.ACTION -> {
+                    val isSpecial = msg.meta.contains("browse", ignoreCase = true) ||
+                        msg.meta.contains("macro", ignoreCase = true) ||
+                        msg.meta.contains("reflex", ignoreCase = true) ||
+                        msg.text.startsWith("browse(") || msg.text.startsWith("macro(")
+                    BubbleStyle(
+                        Gravity.START,
+                        ContextCompat.getColor(ctx, if (isSpecial) R.color.md_tertiary_container else R.color.md_secondary_container),
+                        ContextCompat.getColor(ctx, if (isSpecial) R.color.md_on_tertiary_container else R.color.md_on_secondary_container),
+                        ContextCompat.getColor(ctx, if (isSpecial) R.color.md_tertiary else R.color.md_secondary),
+                        floatArrayOf(dp(18), dp(18), dp(18), dp(18), dp(18), dp(18), dp(8), dp(8)),
+                        strokeColor = if (isSpecial) Color.argb(85, 142, 130, 255) else Color.argb(60, 52, 199, 123)
+                    )
+                }
                 ChatRole.ERROR -> BubbleStyle(
                     Gravity.START,
                     ContextCompat.getColor(ctx, R.color.md_error_container),

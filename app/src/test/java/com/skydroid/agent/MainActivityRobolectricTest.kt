@@ -91,8 +91,33 @@ class MainActivityRobolectricTest {
         val spGames = activity.findViewById<android.widget.Spinner>(R.id.spGameProfile)
         assertEquals(GameKnowledge.ALL.size + 1, spGames.adapter.count)
         assertEquals("Buddy", activity.findViewById<TextView>(R.id.btnToggleIsland).text.toString())
-        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnEnableIme).visibility)
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.chipTerminal).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.chipGuide).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnRecordDemo).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnMacros).visibility)
+
+        // Verify Smart Auto-Router, Reflex Mode, and Fine Grid switches respond cleanly
+        val swRouter = activity.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swSmartRouter)
+        assertTrue(swRouter.isChecked)
+        swRouter.isChecked = false
+        assertTrue(!Prefs.isSmartRouterEnabled(activity))
+        swRouter.isChecked = true
+        assertTrue(Prefs.isSmartRouterEnabled(activity))
+
+        val swReflex = activity.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swReflexMode)
+        swReflex.isChecked = true
+        assertTrue(Prefs.isReflexModeEnabled(activity))
+        swReflex.isChecked = false
+
+        val swFine = activity.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.swFineGrid)
+        swFine.isChecked = true
+        assertTrue(Prefs.isFineGridEnabled(activity))
+        swFine.isChecked = false
+
+        // Verify Roblox sub-guide + MENU->PLAY launch rule
+        val doors = GameKnowledge.resolve("auto", "com.roblox.client", "play Doors")!!
+        assertTrue(doors.controlsHint.contains("PLAY", ignoreCase = true))
+        assertTrue(doors.controlsHint.contains("closet", ignoreCase = true))
 
         // Verify DeviceTerminal built-in probe returns real phone fingerprint & blocks rm
         val termProfile = DeviceTerminal.profileSummary(activity, 1080, 2400, activity.packageName)
@@ -112,7 +137,7 @@ class MainActivityRobolectricTest {
         cursor.layout(0, 0, 96, 96)
         cursor.triggerClickRipple(gameMode = true)
         cursor.draw(canvas)
-        val annotated = AiFrameAnnotator().annotateForAi(bmp, gameMode = true)
+        val annotated = AiFrameAnnotator().annotateForAi(bmp, gameMode = true, lastDiffNote = "NO_CHANGE")
         assertEquals(360, annotated.width)
         assertEquals(640, annotated.height)
         annotated.recycle()
